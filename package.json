@@ -1,0 +1,10 @@
+{
+  "name": "kdoub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kdoub, le jeu du menteur en 3D, en ligne entre amis",
+  "main": "server.js",
+  "scripts": { "start": "node server.js", "test": "node test.js" },
+  "engines": { "node": ">=18" },
+  "dependencies": { "ws": "^8.18.0" }
+}

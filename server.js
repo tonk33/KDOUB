@@ -1,0 +1,96 @@
+// Serveur de Kdoub : sert la page et arbitre les parties. Lui seul connaît toutes les cartes ;
+// chaque joueur ne reçoit que les siennes, donc personne ne peut tricher en regardant le code.
+const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
+const { WebSocketServer } = require('ws');
+const Rules = require('./public/rules.js');
+
+const PORT = process.env.PORT || 3000, PUB = path.join(__dirname, 'public'), FAST = +process.env.KDOUB_FAST || 1; // FAST : tests seulement
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mp3': 'audio/mpeg' };
+const FILES = new Map(fs.readdirSync(PUB).map(f => ['/' + f, f]));
+const server = http.createServer((q, r) => {
+  const u = q.url.split('?')[0];
+  if (u === '/sante') { r.writeHead(200); return r.end('ok'); }
+  const f = u === '/' ? 'index.html' : FILES.get(u);
+  if (!f || !['GET', 'HEAD'].includes(q.method)) { r.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); return r.end('Introuvable'); }
+  r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': /mp3$|three/.test(f) ? 'public, max-age=604800' : 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+  q.method === 'HEAD' ? r.end() : fs.createReadStream(path.join(PUB, f)).pipe(r);
+});
+
+const BOTS = ['Moha', 'Bilal', 'Karim', 'Reda', 'Zak', 'Samir'], TURN_MS = 63000;
+const rooms = new Map(), id = n => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; return Array.from(crypto.randomBytes(n), b => A[b % A.length]).join(''); };
+const clean = v => String(v || '').replace(/[\p{C}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 14);
+const put = (ws, m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
+const freeChar = (room, want, self) => { const used = new Set(room.seats.filter(s => s !== self && !s.bot).map(s => s.char)); return Number.isInteger(want) && want >= 0 && want < 6 && !used.has(want) ? want : [0, 1, 2, 3, 4, 5].find(c => !used.has(c)); };
+const seatsOf = room => room.seats.map(s => ({ name: s.name, char: s.char, bot: !!s.bot, off: !s.bot && !s.ws }));
+const each = (room, fn) => room.seats.forEach((s, k) => s.ws && put(s.ws, fn(s, k)));
+const humans = room => room.seats.filter(s => !s.bot);
+
+function lobby(room) { each(room, (s, k) => ({ t: 'lobby', code: room.code, n: room.n, me: k, host: room.host === s.token, seats: seatsOf(room), playing: room.phase === 'play' })); }
+function seatsChanged(room) { if (room.phase === 'play') each(room, (s, k) => ({ t: 'seats', n: room.g.n, me: k, seats: seatsOf(room) })); else lobby(room); }
+function newHost(room) { const h = humans(room); if (!h.some(s => s.token === room.host && s.ws)) { const s = h.find(s => s.ws); if (s) room.host = s.token; } }
+
+function start(room) {
+  room.seats = humans(room).filter(s => s.ws); while (room.seats.length < room.n) { const c = freeChar({ seats: room.seats.map(s => ({ ...s, bot: false })) }, -1); room.seats.push({ bot: true, char: c, name: BOTS[c] }); }
+  const deck = Array.from({ length: 40 }, (_, i) => i); for (let i = 39; i > 0; i--) { const j = crypto.randomInt(i + 1); [deck[i], deck[j]] = [deck[j], deck[i]]; }
+  const n = room.n, first = room.next != null ? room.seats.findIndex(s => s.token === room.next) : -1, f = first >= 0 ? first : crypto.randomInt(n), hands = Array.from({ length: n }, () => []); deck.forEach((c, i) => hands[(f + i) % n].push(c));
+  room.g = Rules.fresh(n, hands, f); room.phase = 'play'; room.until = Date.now() + 4300 / FAST;
+  each(room, (s, k) => ({ t: 'start', n, me: k, first: f, hand: room.g.hands[k], counts: hands.map(h => h.length), seats: seatsOf(room) })); next(room);
+}
+function state(room, k) { const g = room.g; put(room.seats[k].ws, { t: 'state', n: g.n, me: k, seats: seatsOf(room), hand: g.hands[k], counts: g.hands.map(h => h.length), pile: g.pile.length, last: g.last && { k: g.last.k, n: g.last.ids.length }, rank: g.rank, turn: g.turn, big: g.big, claims: g.claims }); }
+
+// programme la suite : ordinateur, joueur absent, ou joueur présent trop lent
+function next(room) {
+  clearTimeout(room.timer); const g = room.g; if (room.phase !== 'play') return;
+  if (g.over != null) { room.phase = 'over'; room.next = room.seats[g.over].token; return; }
+  const s = room.seats[g.turn], ms = s.bot ? 1500 + Math.random() * 1500 : s.ws ? TURN_MS : 9000;
+  room.timer = setTimeout(() => { const k = g.turn; if (g.last && Rules.doubt(g, k)) return accuse(room, k); const c = Rules.choose(g, k); cast(room, k, c.ids, c.rank); }, Math.max(0, room.until - Date.now()) + ms / FAST);
+}
+function cast(room, k, ids, rank) {
+  const g = room.g; Rules.play(g, k, ids, rank);
+  if (g.over != null) each(room, () => ({ t: 'over', k: g.over })); else { room.until = Date.now() + 700 / FAST; each(room, (s, q) => ({ t: 'cast', k, n: ids.length, rank: g.rank, ...(q === k ? { ids } : {}) })); }
+  next(room);
+}
+function accuse(room, k) {
+  const g = room.g, ids = g.last.ids.slice(); Rules.settle(g, k); room.until = Date.now() + (5000 + ids.length * 120) / FAST;
+  each(room, (s, q) => ({ t: 'accuse', k, ids, hand: g.hands[q] })); next(room);
+}
+function bye(room, s, forever) {
+  s.ws = null; if (room.phase === 'play') { if (forever) { Object.assign(s, { bot: true, token: null, name: BOTS[s.char] }); } newHost(room); seatsChanged(room); if (room.seats[room.g.turn] === s) next(room); }
+  else { const drop = () => { if (s.ws || room.phase === 'play') return; room.seats = room.seats.filter(x => x !== s); newHost(room); lobby(room); }; newHost(room); if (forever) drop(); else { lobby(room); setTimeout(drop, 40000); } }
+  if (!room.seats.some(x => x.ws)) { clearTimeout(room.end); room.end = setTimeout(() => { if (room.seats.some(x => x.ws)) return; clearTimeout(room.timer); rooms.delete(room.code); }, 10 * 60000); }
+}
+
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2048, verifyClient: ({ req }) => { const o = req.headers.origin; try { return !o || new URL(o).host === req.headers.host; } catch (_) { return false; } } });
+wss.on('connection', ws => {
+  if (wss.clients.size > 600) return ws.close(); let room = null, seat = null, budget = 30; ws.alive = true; ws.on('pong', () => ws.alive = true); ws.on('error', () => { }); const refill = setInterval(() => budget = Math.min(30, budget + 6), 1000);
+  const sit = (r, s) => { if (s.ws && s.ws !== ws) { const old = s.ws; s.ws = null; put(old, { t: 'moved' }); old.close(); } room = r; seat = s; s.ws = ws; clearTimeout(r.end); newHost(r); put(ws, { t: 'in', code: r.code, token: s.token, char: s.char }); };
+  ws.on('message', raw => {
+    if (--budget < 0) return; let m; try { m = JSON.parse(raw); } catch (_) { return; } if (!m || typeof m !== 'object') return;
+    if (m.t === 'ping') return put(ws, { t: 'pong' });
+    if (!seat) {
+      const name = clean(m.name);
+      if (m.t === 'create') { if (!name) return put(ws, { t: 'err', why: 'nom' }); if (rooms.size > 400) return put(ws, { t: 'err', why: 'serveur' }); let code; do code = id(5); while (rooms.has(code)); const r = { code, n: 4, seats: [], phase: 'lobby', until: 0 }; rooms.set(code, r); const s = { token: id(20), name, char: freeChar(r, m.char) }; r.seats.push(s); r.host = s.token; sit(r, s); return lobby(r); }
+      if (m.t !== 'join') return; const r = rooms.get(String(m.code || '').toUpperCase()); if (!r) return put(ws, { t: 'err', why: 'table' });
+      const back = m.token && r.seats.find(s => !s.bot && s.token === m.token);
+      if (back && !(back.ws && m.fresh)) { sit(r, back); if (r.phase === 'play') { seatsChanged(r); state(r, r.seats.indexOf(back)); if (r.seats[r.g.turn] === back) next(r); } else lobby(r); return; }
+      if (m.back) return put(ws, { t: 'err', why: 'table' }); if (!name) return put(ws, { t: 'err', why: 'nom' });
+      if (r.phase === 'play') { const s = r.seats.find(s => s.bot); if (!s) return put(ws, { t: 'err', why: 'pleine' }); const c = freeChar(r, m.char); const other = r.seats.find(x => x.bot && x !== s && x.char === c); if (other) { other.char = s.char; other.name = BOTS[other.char]; } Object.assign(s, { bot: false, token: id(20), name, char: c }); sit(r, s); seatsChanged(r); state(r, r.seats.indexOf(s)); if (r.seats[r.g.turn] === s) next(r); return; }
+      if (r.phase === 'over') r.seats = humans(r); if (r.seats.length >= 6) return put(ws, { t: 'err', why: 'pleine' }); const s = { token: id(20), name, char: freeChar(r, m.char) }; r.seats.push(s); r.n = Math.max(r.n, r.seats.length); sit(r, s); return lobby(r);
+    }
+    const k = room.seats.indexOf(seat), g = room.g; if (k < 0) return;
+    if (m.t === 'leave') { const r = room, s = seat; room = seat = null; return bye(r, s, true); }
+    if (m.t === 'lobby') return room.phase !== 'play' && put(ws, { t: 'lobby', code: room.code, n: room.n, me: k, host: room.host === seat.token, seats: seatsOf(room), playing: false });
+    if (m.t === 'size' && room.host === seat.token && room.phase !== 'play' && [4, 5, 6].includes(m.n)) { if (m.n >= humans(room).length) room.n = m.n; return lobby(room); }
+    if (m.t === 'start' && room.host === seat.token && room.phase !== 'play') return start(room);
+    if (m.t !== 'cast' && m.t !== 'accuse') return;
+    const go = () => {
+      if (room !== (seat && room) || !seat || room.phase !== 'play' || room.g !== g || g.turn !== k || g.over != null) return put(ws, { t: 'nope' });
+      if (m.t === 'accuse') return g.last ? accuse(room, k) : put(ws, { t: 'nope' });
+      const ids = m.ids, ok = Array.isArray(ids) && ids.length >= 1 && ids.length <= Rules.MAX && new Set(ids).size === ids.length && ids.every(i => g.hands[k].includes(i)) && (g.rank != null || (Number.isInteger(m.rank) && m.rank >= 0 && m.rank < 10));
+      ok ? cast(room, k, ids, m.rank) : put(ws, { t: 'nope' });
+    }; const wait = room.until - Date.now(); wait > 0 ? setTimeout(go, wait) : go();
+  });
+  ws.on('close', () => { clearInterval(refill); if (seat && seat.ws === ws) bye(room, seat, false); });
+});
+setInterval(() => wss.clients.forEach(ws => { if (!ws.alive) return ws.terminate(); ws.alive = false; ws.ping(); }), 25000);
+server.listen(PORT, () => console.log('Kdoub sur le port ' + server.address().port));

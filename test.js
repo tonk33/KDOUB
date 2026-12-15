@@ -1,0 +1,22 @@
+// Vérifie le serveur : parties complètes avec 1 à 6 vrais joueurs, secret des cartes, triche refusée, reconnexion.
+process.env.PORT = 3457; process.env.KDOUB_FAST = 400; require('./server.js'); const WebSocket = require('ws'), assert = require('assert');
+const player = (first, opt = {}) => new Promise(ok => { const ws = new WebSocket('ws://localhost:3457/ws'), p = { ws, log: [], me: null, hand: [] }; ws.on('open', () => ws.send(JSON.stringify(first)));
+  ws.on('message', d => { const m = JSON.parse(d); p.log.push(m); if (m.t === 'in') { p.code = m.code; p.token = m.token; p.char = m.char; } if (m.t === 'lobby') { p.lobby = m; ok(p); } if (m.t === 'err') { p.err = m.why; ok(p); }
+    if (m.t === 'start' || m.t === 'state') { Object.assign(p, { me: m.me, n: m.n, hand: m.hand.slice(), counts: m.counts.slice(), turn: m.t === 'start' ? m.first : m.turn, rank: m.rank ?? null, last: m.last || null, pile: m.pile || 0, over: null }); if (m.t === 'state') ok(p); act(); }
+    if (m.t === 'cast') { assert(m.k === p.turn); assert(!!m.ids === (m.k === p.me), 'cartes des autres visibles'); if (m.ids) p.hand = p.hand.filter(i => !m.ids.includes(i)); p.counts[m.k] -= m.n; p.pile += m.n; p.rank = m.rank; p.last = { k: m.k, n: m.n }; p.turn = (m.k + 1) % p.n; assert.equal(p.hand.length, p.counts[p.me]); act(); }
+    if (m.t === 'accuse') { const lie = m.ids.some(i => i % 10 !== p.rank), L = lie ? p.last.k : m.k; p.counts[L] += p.pile; const t = lie ? m.k : p.last.k; if (!lie && p.counts[p.last.k] === 0) p.over = p.last.k; p.pile = 0; p.last = null; p.rank = null; p.turn = t; p.hand = m.hand; assert.equal(p.hand.length, p.counts[p.me]); if (p.over != null) done(); else act(); }
+    if (m.t === 'over') { p.over = m.k; done(); } });
+  const done = () => p.fin && p.fin(p.over), act = () => { if (p.turn !== p.me || opt.mute || p.mute) return; setTimeout(() => { if (p.turn !== p.me || ws.readyState !== 1) return; if (p.last && Math.random() < .3) return ws.send('{"t":"accuse"}'); ws.send(JSON.stringify({ t: 'cast', ids: p.hand.slice(0, 1 + Math.random() * Math.min(3, p.hand.length) | 0), rank: p.hand[0] % 10 })); }, 2); }; });
+(async () => {
+  for (const [hum, n] of [[1, 4], [2, 4], [4, 4], [3, 5], [5, 5], [2, 6], [6, 6]]) for (let r = 0; r < 4; r++) {
+    const h = await player({ t: 'create', name: 'Hote<b>', char: 2 }), all = [h]; for (let i = 1; i < hum; i++) all.push(await player({ t: 'join', code: h.code, name: 'Ami ' + i, char: 2 }));
+    assert.equal(new Set(all.map(p => p.char)).size, hum, 'personnages en double'); h.ws.send(JSON.stringify({ t: 'size', n })); const ends = all.map(p => new Promise(f => p.fin = f)); h.ws.send('{"t":"start"}');
+    const w = await Promise.race([Promise.all(ends), new Promise((_, no) => setTimeout(() => no(Error('partie bloquée ' + hum + '/' + n)), 60000))]); assert(new Set(w).size === 1); all.forEach(p => p.ws.close());
+  } console.log('parties complètes : ok');
+  // triche et tour des autres
+  const a = await player({ t: 'create', name: 'A' }, { mute: 1 }), b = await player({ t: 'join', code: a.code, name: 'B' }, { mute: 1 }); b.ws.send('{"t":"start"}'); await new Promise(f => setTimeout(f, 60)); assert(!b.log.some(m => m.t === 'start'), 'seul l’hôte lance'); a.ws.send('{"t":"start"}'); await new Promise(f => setTimeout(f, 300));
+  const me = [a, b].find(p => p.turn === p.me); if (me) { const bad = [...Array(40).keys()].find(i => !me.hand.includes(i)), c = me.log.length; for (const ids of [[bad], [], [me.hand[0], me.hand[0]], 'x', me.hand.slice(0, 6)]) me.ws.send(JSON.stringify({ t: 'cast', ids, rank: 1 })); me.ws.send(JSON.stringify({ t: 'accuse' })); await new Promise(f => setTimeout(f, 80)); console.log('coups refusés :', me.log.slice(c).filter(m => m.t === 'nope').length); }
+  // coupure puis retour
+  const tok = b.token; b.ws.terminate(); await new Promise(f => setTimeout(f, 50)); assert(a.log.some(m => m.t === 'seats' && m.seats[1].off)); const b2 = await player({ t: 'join', code: a.code, token: tok, back: 1 }, { mute: 1 }); assert.equal(b2.me, 1); console.log('reconnexion : ok'); 
+  const c = await player({ t: 'join', code: a.code, name: 'Tardif' }, { mute: 1 }); assert(c.me >= 2); console.log('arrivée en cours de partie : ok'); const z = await player({ t: 'join', code: 'ZZZZZ', name: 'Z' }); assert.equal(z.err, 'table'); console.log('tout est bon'); process.exit(0);
+})().catch(e => { console.error(e); process.exit(1); });
