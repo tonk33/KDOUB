@@ -12,6 +12,7 @@ const FILES = new Map(fs.readdirSync(PUB).filter(f => TYPES[path.extname(f)] && 
 const server = http.createServer((q, r) => {
   const u = q.url.split('?')[0];
   if (/^\/(api\/)?(sante|health|healthz|healthcheck|ready|status|ping|up)\/?$/.test(u)) { r.writeHead(200); return r.end('ok'); }
+  if (u === '/tables') { r.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); return r.end(JSON.stringify(openTables())); }
   const f = u === '/' ? 'index.html' : FILES.get(u);
   if (!f || !['GET', 'HEAD'].includes(q.method)) { r.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); return r.end('Introuvable'); }
   r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': /mp3$|three/.test(f) ? 'public, max-age=604800' : 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
@@ -26,6 +27,12 @@ const freeChar = (room, want, self) => { const used = new Set(room.seats.filter(
 const seatsOf = room => room.seats.map(s => ({ name: s.name, char: s.char, kit: s.kit ?? null, bot: !!s.bot, off: !s.bot && !s.ws }));
 const each = (room, fn) => room.seats.forEach((s, k) => s.ws && put(s.ws, fn(s, k)));
 const humans = room => room.seats.filter(s => !s.bot);
+
+// tables qu'on peut rejoindre depuis l'accueil : quelqu'un est connecté et il reste une place
+function openTables() {
+  return [...rooms.values()].filter(r => r.seats.some(s => s.ws) && (r.phase === 'play' ? r.seats.some((s, q) => s.bot && !r.g.out.includes(q)) : humans(r).length < 6)).slice(-8).reverse()
+    .map(r => ({ code: r.code, names: humans(r).filter(s => s.ws).map(s => s.name), playing: r.phase === 'play' }));
+}
 
 function lobby(room) { each(room, (s, k) => ({ t: 'lobby', code: room.code, n: room.n, me: k, host: room.host === s.token, seats: seatsOf(room), playing: room.phase === 'play' })); }
 function seatsChanged(room) { if (room.phase === 'play') each(room, (s, k) => ({ t: 'seats', n: room.g.n, me: k, seats: seatsOf(room) })); else lobby(room); }
