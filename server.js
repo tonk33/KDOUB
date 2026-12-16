@@ -15,7 +15,7 @@ const server = http.createServer((q, r) => {
   if (u === '/tables') { r.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' }); return r.end(JSON.stringify(openTables())); }
   const f = u === '/' ? 'index.html' : FILES.get(u);
   if (!f || !['GET', 'HEAD'].includes(q.method)) { r.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); return r.end('Introuvable'); }
-  r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': /mp3$|three/.test(f) ? 'public, max-age=604800' : 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
+  r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': /mp3$|three/.test(f) ? 'public, max-age=604800' : 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin' });
   q.method === 'HEAD' ? r.end() : fs.createReadStream(path.join(PUB, f)).pipe(r);
 });
 
@@ -34,7 +34,7 @@ function openTables() {
     .map(r => ({ code: r.code, names: humans(r).filter(s => s.ws).map(s => s.name), playing: r.phase === 'play' }));
 }
 
-function lobby(room) { each(room, (s, k) => ({ t: 'lobby', code: room.code, n: room.n, me: k, host: room.host === s.token, seats: seatsOf(room), playing: room.phase === 'play' })); }
+function lobby(room) { each(room, (s, k) => ({ t: 'lobby', code: room.code, n: room.n, skip: !!room.skip, me: k, host: room.host === s.token, seats: seatsOf(room), playing: room.phase === 'play' })); }
 function seatsChanged(room) { if (room.phase === 'play') each(room, (s, k) => ({ t: 'seats', n: room.g.n, me: k, seats: seatsOf(room) })); else lobby(room); }
 function newHost(room) { const h = humans(room); if (!h.some(s => s.token === room.host && s.ws)) { const s = h.find(s => s.ws); if (s) room.host = s.token; } }
 
@@ -43,11 +43,28 @@ function start(room) {
   const kits = [0, 1, 2, 3, 4, 5, 6]; for (let i = 6; i > 0; i--) { const j = crypto.randomInt(i + 1); [kits[i], kits[j]] = [kits[j], kits[i]]; } room.seats.forEach((s, i) => s.kit = kits[i]); // un maillot au hasard chacun, tous différents
   const deck = Array.from({ length: 40 }, (_, i) => i); for (let i = 39; i > 0; i--) { const j = crypto.randomInt(i + 1); [deck[i], deck[j]] = [deck[j], deck[i]]; }
   const n = room.n, first = room.next != null ? room.seats.findIndex(s => s.token === room.next) : -1, f = first >= 0 ? first : crypto.randomInt(n), hands = Array.from({ length: n }, () => []); deck.forEach((c, i) => hands[(f + i) % n].push(c));
-  room.g = Rules.fresh(n, hands, f); room.phase = 'play'; room.until = Date.now() + 4300 / FAST;
+  room.g = Rules.fresh(n, hands, f, room.skip); room.phase = 'play'; room.until = Date.now() + 4300 / FAST;
   const pre = room.g.hands.map(h => h.slice()), bury = pre.flatMap((h, k) => Rules.full(room.g, k).map(r => [k, r])); bury.forEach(([k, r]) => Rules.bury(room.g, k, r)); if (bury.length) room.until += (900 + bury.length * 1750) / FAST;
-  each(room, (s, k) => ({ t: 'start', n, me: k, first: f, hand: pre[k], counts: pre.map(h => h.length), bury, seats: seatsOf(room) })); next(room);
+  each(room, (s, k) => ({ t: 'start', n, skip: room.g.skip, me: k, first: f, hand: pre[k], counts: pre.map(h => h.length), bury, seats: seatsOf(room) })); next(room);
 }
-function state(room, k) { const g = room.g; put(room.seats[k].ws, { t: 'state', n: g.n, me: k, seats: seatsOf(room), hand: g.hands[k], counts: g.hands.map(h => h.length), pile: g.pile.length, last: g.last && { k: g.last.k, n: g.last.ids.length }, rank: g.rank, turn: g.turn, big: g.big, claims: g.claims, out: g.out, dead: g.dead }); }
+function state(room, k) { const g = room.g; put(room.seats[k].ws, { t: 'state', n: g.n, skip: g.skip, me: k, seats: seatsOf(room), hand: g.hands[k], counts: g.hands.map(h => h.length), pile: g.pile.length, last: g.last && { k: g.last.k, n: g.last.ids.length }, rank: g.rank, turn: g.turn, big: g.big, claims: g.claims, out: g.out, dead: g.dead }); }
+
+// musique de la table (liens YouTube) : le serveur tient la liste et l'heure, chaque page lit la vidéo au même endroit
+const ytPos = y => y.pos + (y.play ? (Date.now() - y.at) / 1000 : 0), ytMsg = room => ({ t: 'yt', list: room.yt.list, i: room.yt.i, seq: room.yt.seq, play: room.yt.play, pos: ytPos(room.yt) });
+function ytDo(room, seat, m) {
+  const y = room.yt || (room.yt = { list: [], i: -1, seq: 0, play: false, pos: 0, at: 0 }), n = y.list.length;
+  const go = i => { if (y.list[y.i]) y.list[y.i].done = true; y.i = i; y.seq++; y.pos = 0; y.at = Date.now(); y.play = i >= 0; };
+  const step = d => { for (let q = 1; q <= y.list.length; q++) { const i = (y.i + d * q + y.list.length * q) % y.list.length; if (!y.list[i].bad) return go(i); } go(-1); };
+  if (m.a === 'add') { const ids = (Array.isArray(m.ids) ? m.ids : []).filter(x => typeof x === 'string' && /^[\w-]{11}$/.test(x) && !y.list.some(v => v.id === x)).slice(0, 40 - n); if (!ids.length) return; let p = y.i < 0 ? n : y.i + 1; while (y.list[p] && !y.list[p].done) p++; y.list.splice(p, 0, ...[...new Set(ids)].map(x => ({ id: x, by: seat.name }))); if (y.i < 0) go(p); } // file d'attente : après ceux qui attendent, avant ceux déjà joués
+  else if (m.a === 'go') { if (!Number.isInteger(m.i) || !y.list[m.i]) return; delete y.list[m.i].bad; go(m.i); }
+  else if (m.a === 'del') { const i = y.list.findIndex(v => v.id === m.id); if (i < 0) return; y.list.splice(i, 1); if (i < y.i) y.i--; else if (i === y.i) { y.i = i - 1; y.list.length ? step(1) : go(-1); } }
+  else if (m.a === 'next' || m.a === 'prev') { if (!n) return; step(m.a === 'next' ? 1 : -1); }
+  else if (m.a === 'pause') { if (!y.play) return; y.pos = ytPos(y); y.play = false; }
+  else if (m.a === 'play') { if (y.play || !n) return; if (y.i < 0) step(1); else { y.at = Date.now(); y.play = true; } }
+  else if (m.a === 'end' || m.a === 'bad') { if (m.seq !== y.seq || y.i < 0) return; if (m.a === 'bad') y.list[y.i].bad = true; step(1); } // seule la première annonce compte
+  else return;
+  each(room, () => ytMsg(room));
+}
 
 // geste (machette ou cigarette) : une fois par minute et par siège, montré au reste de la table
 function geste(room, k, g) { const s = room.seats[k], now = Date.now(); s.rest = s.rest || [0, 0]; if (s.rest[g] > now) return; s.rest[g] = now + 58000; room.seats.forEach((x, q) => q !== k && put(x.ws, { t: 'geste', k, g })); }
@@ -77,7 +94,7 @@ function bye(room, s, forever) {
 const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 2048, verifyClient: ({ req }) => { const o = req.headers.origin; try { return !o || new URL(o).host === req.headers.host; } catch (_) { return false; } } });
 wss.on('connection', ws => {
   if (wss.clients.size > 600) return ws.close(); let room = null, seat = null, budget = 30; ws.alive = true; ws.on('pong', () => ws.alive = true); ws.on('error', () => { }); const refill = setInterval(() => budget = Math.min(30, budget + 6), 1000);
-  const sit = (r, s) => { if (s.ws && s.ws !== ws) { const old = s.ws; s.ws = null; put(old, { t: 'moved' }); old.close(); } room = r; seat = s; s.ws = ws; clearTimeout(r.end); newHost(r); put(ws, { t: 'in', code: r.code, token: s.token, char: s.char }); };
+  const sit = (r, s) => { if (s.ws && s.ws !== ws) { const old = s.ws; s.ws = null; put(old, { t: 'moved' }); old.close(); } room = r; seat = s; s.ws = ws; clearTimeout(r.end); newHost(r); put(ws, { t: 'in', code: r.code, token: s.token, char: s.char }); if (r.yt) put(ws, ytMsg(r)); };
   ws.on('message', raw => {
     if (--budget < 0) return; let m; try { m = JSON.parse(raw); } catch (_) { return; } if (!m || typeof m !== 'object') return;
     if (m.t === 'ping') return put(ws, { t: 'pong' });
@@ -93,8 +110,10 @@ wss.on('connection', ws => {
     }
     const k = room.seats.indexOf(seat), g = room.g; if (k < 0) return;
     if (m.t === 'leave') { const r = room, s = seat; room = seat = null; return bye(r, s, true); }
-    if (m.t === 'lobby') return room.phase !== 'play' && put(ws, { t: 'lobby', code: room.code, n: room.n, me: k, host: room.host === seat.token, seats: seatsOf(room), playing: false });
+    if (m.t === 'yt') return ytDo(room, seat, m);
+    if (m.t === 'lobby') return room.phase !== 'play' && put(ws, { t: 'lobby', code: room.code, n: room.n, skip: !!room.skip, me: k, host: room.host === seat.token, seats: seatsOf(room), playing: false });
     if (m.t === 'size' && room.host === seat.token && room.phase !== 'play' && [4, 5, 6].includes(m.n)) { if (m.n >= humans(room).length) room.n = m.n; return lobby(room); }
+    if (m.t === 'mode' && room.host === seat.token && room.phase !== 'play') { room.skip = m.skip === true; return lobby(room); }
     if (m.t === 'start' && room.host === seat.token && room.phase !== 'play') return start(room);
     if (m.t === 'geste') { if (room.phase === 'play' && (m.g === 0 || m.g === 1)) geste(room, k, m.g); return; }
     if (m.t !== 'cast' && m.t !== 'accuse') return;

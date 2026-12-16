@@ -3,7 +3,8 @@
 // out : joueurs sortis (main vide), dans l'ordre. dead : valeurs au cimetière. over : le perdant, dernier à avoir des cartes.
 const Rules = (() => {
   const MAX = 5, val = id => id % 10, rnd = Math.random, pickOne = a => a[Math.floor(rnd() * a.length)];
-  const fresh = (n, hands, first) => ({ n, hands, pile: [], last: null, rank: null, turn: first, claims: {}, total: 0, big: false, out: [], dead: [], over: null });
+  // skip : mode « non classique »
+  const fresh = (n, hands, first, skip) => ({ n, skip: !!skip, hands, pile: [], last: null, rank: null, turn: first, claims: {}, total: 0, big: false, out: [], dead: [], over: null });
   const lied = g => g.last.ids.some(id => val(id) !== g.rank);
   const alive = g => Array.from({ length: g.n }, (_, k) => k).filter(k => !g.out.includes(k));
   const after = (g, k) => { for (let i = 1; i <= g.n; i++) { const q = (k + i) % g.n; if (!g.out.includes(q)) return q; } return k; };
@@ -15,10 +16,10 @@ const Rules = (() => {
     if (g.rank == null) g.rank = rank; g.loud = !g.big && ids.length >= MAX; if (g.loud) g.big = true; // premier à jeter 5 cartes sur cette base : déclenche l'audio
     g.hands[k] = g.hands[k].filter(id => !ids.includes(id)); g.pile.push(...ids); g.last = { k, ids: ids.slice() }; g.claims[k] = ids.length; g.total += ids.length; g.turn = after(g, k); return g;
   }
-  // accuser : le menteur ramasse la base et l'accusateur relance ; accusation fausse, l'accusateur ramasse et l'autre relance
+  // accuser : le menteur ramasse la base ; accusation fausse, l'accusateur ramasse. Ensuite, mode classique : l'accusateur relance ; non classique : le joueur après l'accusateur
   function settle(g, k) {
     const lie = lied(g), t = g.last.k, loser = lie ? t : k; g.hands[loser].push(...g.pile); if (!lie && !g.hands[t].length) leave(g, t);
-    Object.assign(g, { pile: [], last: null, rank: null, claims: {}, total: 0, big: false, loud: false, turn: lie ? k : g.out.includes(t) ? after(g, t) : t }); return { lie, loser };
+    Object.assign(g, { pile: [], last: null, rank: null, claims: {}, total: 0, big: false, loud: false, turn: g.skip ? after(g, k) : k }); return { lie, loser };
   }
   // cimetière : les 4 cartes d'une même valeur dans une main sont mortes
   const full = (g, k) => Array.from({ length: 10 }, (_, r) => r).filter(r => g.hands[k].filter(id => val(id) === r).length === 4);

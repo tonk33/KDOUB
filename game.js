@@ -5,7 +5,7 @@
   // ---- état : G = partie (règles dans rules.js), S = affichage ----
   const NAMES = [['as', 'as'], ['deux', 'deux'], ['trois', 'trois'], ['quatre', 'quatre'], ['cinq', 'cinq'], ['six', 'six'], ['sept', 'sept'], ['valet', 'valets'], ['cavalier', 'cavaliers'], ['roi', 'rois']];
   const claim = (n, r) => `${n} ${NAMES[r][n > 1 ? 1 : 0]}`;
-  const S = { n: 4, byRank: true, gallery: false, zoom: null, ready: false, busy: true, started: false, sel: [], want: null, reveal: null, say: {}, msg: '', first: 0, net: false, wait: false, hold: false, me: 0 };
+  const S = { n: 4, byRank: true, gallery: false, zoom: null, ready: false, busy: true, started: false, sel: [], want: null, reveal: null, say: {}, msg: '', first: 0, net: false, wait: false, hold: false, me: 0, skip: false, mode: (() => { try { return localStorage.getItem('kdoub-mode') === '1'; } catch (_) { return false; } })() };
   const esc = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
   let G = null, renderer, W3, seats = [], cards = [], hover = null, run = 0, clock = 0, last = 0;
 
@@ -80,7 +80,7 @@
     if (!given || !given.hands) given = null; if (!given) W3.shuffleKits(); run++; Object.assign(S, { gallery: false, zoom: null, sel: [], want: null, reveal: null, say: {}, busy: true, started: true, msg: 'Distribution…' }); hover = null; S.wait = S.hold = false; $('end').hidden = true; $('rules').hidden = true;
     const deck = given ? given.order : stack(), hands = Array.from({ length: S.n }, () => []); if (given) stack(deck);
     const plan = deck.map((id, i) => { const k = given ? given.hands.findIndex(h => h.includes(id)) : (i + 1) % S.n; hands[k].push(id); return { id, k, i, j: hands[k].length - 1 }; });
-    G = Rules.fresh(S.n, hands, S.first % S.n); const count = S.shown = Array(S.n).fill(0), per = .06; ui();
+    G = Rules.fresh(S.n, hands, S.first % S.n, S.net ? S.skip : S.mode); const count = S.shown = Array(S.n).fill(0), per = .06; ui();
     plan.forEach(({ id, k, i, j }) => mask(cards[id], k ? k * 2 + j : -1, true)); plan.forEach(({ id, k, i, j }) => go(cards[id], { ...(k ? seatSlot(k, j, hands[k].length) : handSlot(j, hands[k].length)), delay: still ? 0 : .3 + i * per, d: .4, arc: k ? .7 : 0, snd: () => { count[k]++; labels(); Music.flick(); } }));
     const id = run; setTimeout(() => { if (id !== run) return; S.shown = null; sortHand(); layout(); const list = given ? given.bury : G.hands.flatMap((h, k) => Rules.full(G, k).map(r => [k, r])); after(list.length ? 900 : 350, () => burials(list, turn)); }, still ? 80 : (.3 + 40 * per + .5) * 1000);
   }
@@ -167,7 +167,10 @@
     const skip = d => { Music.skip(d); sound(true); }; $('next').onclick = () => skip(1); $('prev').onclick = () => skip(-1);
     $('deal').onclick = () => { if (!S.ready || !S.started) return; S.net ? Net.leave() : deal(); }; $('again').onclick = () => S.net ? Net.lobby() : deal(); $('snd').onclick = () => sound(!Music.on);
     $('sort').onclick = () => { S.byRank = !S.byRank; if (G && !S.shown) { sortHand(); layout(); } ui(); };
-    $('play').onclick = () => { if (S.started || window.Net) { $('rules').hidden = true; return; } sound(true); deal(); }; $('help').onclick = () => { if (!S.ready) return; $('play').textContent = S.started ? 'Reprendre' : window.Net ? 'Fermer' : 'Jouer'; $('rules').classList.remove('bare'); $('rules').hidden = false; $('play').focus(); };
+    // mode de jeu : choisi ici en solo, par le créateur de la table en ligne
+    const mode = () => { const on = S.net && G ? !!G.skip : S.mode; $('mode').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', (b.value === '1') === on); b.disabled = S.net; }); $('mrule').textContent = on ? 'Ensuite, c’est au joueur après celui qui a dit tmens de relancer.' : 'Ensuite, c’est à celui qui a dit tmens de relancer.'; };
+    $('mode').onclick = e => { const b = e.target.closest('button'); if (!b || S.net) return; S.mode = b.value === '1'; if (G) G.skip = S.mode; try { localStorage.setItem('kdoub-mode', S.mode ? 1 : 0); } catch (_) { } mode(); }; mode();
+    $('play').onclick = () => { if (S.started || window.Net) { $('rules').hidden = true; return; } sound(true); deal(); }; $('help').onclick = () => { if (!S.ready) return; mode(); $('play').textContent = S.started ? 'Reprendre' : window.Net ? 'Fermer' : 'Jouer'; $('rules').classList.remove('bare'); $('rules').hidden = false; $('play').focus(); };
     $('all').onclick = () => { if (!S.ready || S.shown || !$('end').hidden) return; S.gallery = !S.gallery; S.big = false; S.zoom = null; hover = null; if (!S.gallery && !G) stack(); ui(); layout({ stagger: 1 }); if (!window.Net) $('rules').hidden = S.gallery || S.started; };
     const shift = d => { let r = rankNow(); do r = (r + d + 10) % 10; while (G.dead.includes(r)); S.want = r; ui(); }; $('less').onclick = () => shift(-1); $('more').onclick = () => shift(1);
     $('throw').onclick = () => { if (!mine() || !S.sel.length) return; const ids = S.sel.slice(), rank = rankNow(); if (!S.net) return cast(0, ids, rank); S.wait = true; ui(); Net.send({ t: 'cast', ids, rank }); }; $('tmens').onclick = () => { if (!mine() || !G.last) return; if (!S.net) return accuse(0); S.wait = true; ui(); Net.send({ t: 'accuse' }); };
@@ -195,11 +198,11 @@
     if (m.t === 'seats') { if (S.net && S.started && m.n === S.n) { seatNet(m); labels(); } return; }
     if (m.t === 'geste') { if (S.net && S.started && rel(m.k)) gesture(rel(m.k), m.g, true); return; }
     if (m.t === 'nope') { S.wait = false; return ui(); }
-    if (m.t === 'start') { queue.length = 0; S.net = true; seatNet(m); S.first = rel(m.first); const counts = Array(m.n).fill(0); m.counts.forEach((c, k) => counts[rel(k)] = c); const hands = unknown(counts, m.hand), it = hands.map(h => h.slice()), order = []; for (let k = 1; order.length < 40; k = (k + 1) % m.n) if (it[k].length) order.push(it[k].shift()); return deal({ hands, order, bury: m.bury.map(([k, r]) => [rel(k), r]) }); }
+    if (m.t === 'start') { queue.length = 0; S.net = true; S.skip = m.skip; seatNet(m); S.first = rel(m.first); const counts = Array(m.n).fill(0); m.counts.forEach((c, k) => counts[rel(k)] = c); const hands = unknown(counts, m.hand), it = hands.map(h => h.slice()), order = []; for (let k = 1; order.length < 40; k = (k + 1) % m.n) if (it[k].length) order.push(it[k].shift()); return deal({ hands, order, bury: m.bury.map(([k, r]) => [rel(k), r]) }); }
     if (m.t === 'state') { // retour dans une partie en cours
       queue.length = 0; run++; S.net = true; seatNet(m); const counts = Array(m.n).fill(0); m.counts.forEach((c, k) => counts[rel(k)] = c); const hands = unknown([...counts, m.pile], m.hand, m.dead), pile = hands.pop();
       Object.assign(S, { gallery: false, zoom: null, sel: [], want: null, reveal: null, say: {}, busy: false, started: true, shown: null, wait: false, hold: false }); $('end').hidden = true;
-      G = Rules.fresh(m.n, hands, rel(m.turn)); Object.assign(G, { pile, out: m.out.map(rel), dead: m.dead, rank: m.rank, total: m.pile, big: m.big, last: m.last ? { k: rel(m.last.k), ids: pile.slice(-m.last.n) } : null }); Object.entries(m.claims).forEach(([k, n]) => { G.claims[rel(+k)] = n; S.say[rel(+k)] = { t: claim(n, m.rank) }; }); S.talk = G.last && G.last.k; sortHand(); cards.forEach(c => c.key = null); layout({ d: .01 }); return turn(); }
+      G = Rules.fresh(m.n, hands, rel(m.turn), m.skip); Object.assign(G, { pile, out: m.out.map(rel), dead: m.dead, rank: m.rank, total: m.pile, big: m.big, last: m.last ? { k: rel(m.last.k), ids: pile.slice(-m.last.n) } : null }); Object.entries(m.claims).forEach(([k, n]) => { G.claims[rel(+k)] = n; S.say[rel(+k)] = { t: claim(n, m.rank) }; }); S.talk = G.last && G.last.k; sortHand(); cards.forEach(c => c.key = null); layout({ d: .01 }); return turn(); }
     queue.push(m);
   }
   function pump() { if (!queue.length || !S.ready || S.busy || S.hold || !G) return; const m = queue.shift(), k = rel(m.k);
