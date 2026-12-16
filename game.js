@@ -158,7 +158,7 @@
     const el = $('c');
     el.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, yaw: cam.ty, p: cam.tp, moved: false }; try { el.setPointerCapture(e.pointerId); } catch (_) { } });
     el.addEventListener('pointermove', e => { if (down) { const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.hypot(dx, dy) > 9) down.moved = true; if (down.moved && !S.gallery) { cam.ty = Math.max(-1.1, Math.min(1.1, down.yaw - dx * .005)); cam.tp = Math.max(-.28, Math.min(.75, down.p + dy * .004)); } } else if (e.pointerType === 'mouse' && S.ready && !S.reveal) { const c = pick(e); zoomHand(overHand(e, c)); setHover(c); } });
-    el.addEventListener('pointerup', e => { const d = down; down = null; if (!d || d.moved || S.shown || !S.ready) return; const c = pick(e); tap(c); if (e.pointerType !== 'mouse') hover = null; });
+    el.addEventListener('pointerup', e => { const d = down; down = null; if (!d || d.moved || S.shown || !S.ready) return; const c = pick(e); if (!c && window.Net && !S.gallery && W3.tv.hit(ray)) return Net.tapTv(); tap(c); if (e.pointerType !== 'mouse') hover = null; });
     el.addEventListener('pointercancel', () => down = null); el.addEventListener('pointerleave', e => { if (down) return; setHover(null); if (!(e.relatedTarget && $('dock').contains(e.relatedTarget))) zoomHand(false); }); document.documentElement.addEventListener('pointerleave', () => zoomHand(false));
     el.addEventListener('wheel', e => { e.preventDefault(); cam.z = Math.max(.72, Math.min(1.2, cam.z + e.deltaY * .0006)); }, { passive: false });
     $('n').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || !S.ready || S.gallery || S.net) return; S.n = +b.value; S.first = 0; seats = W3.setPlayers(S.n); if (S.started) deal(); else ui(); });
@@ -216,10 +216,12 @@
     if (G && !S.gallery) for (let k = 1; k < seats.length; k++) { const o = W3.offset(seats[k].body); for (const id of G.hands[k] || []) { const c = cards[id]; if (c.off) c.g.position.sub(c.off); c.off = o; if (o) c.g.position.add(o); } }
     const f = still ? 1 : 1 - Math.exp(-dt * 9); cam.yaw += (cam.ty - cam.yaw) * f; cam.pitch += (cam.tp - cam.pitch) * f; aim(); if (!still) W3.tick(clock, Music.levels()); placeTags();
   }
-  function frame(now) { requestAnimationFrame(frame); if (window.__stop) return; const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; clock += dt; step(dt); renderer.render(W3.scene, W3.camera); }
+  function frame(now) { requestAnimationFrame(frame); if (window.__stop) return; const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; clock += dt; step(dt); draw(); }
+  // la vidéo de la table est une vraie page placée derrière l'image 3D, vue par l'écran percé de la télé
+  function draw() { if (window.Net) Net.tv(W3); renderer.render(W3.scene, W3.camera); }
 
   async function start(saved) {
-    try { renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, powerPreference: 'high-performance' }); } catch (_) { $('msg').textContent = 'La 3D (WebGL) n’est pas disponible dans ce navigateur. Essayez avec un autre navigateur ou un autre appareil.'; return; }
+    try { renderer = new THREE.WebGLRenderer({ canvas: $('c'), antialias: true, alpha: !!window.Net, powerPreference: 'high-performance' }); } catch (_) { $('msg').textContent = 'La 3D (WebGL) n’est pas disponible dans ce navigateur. Essayez avec un autre navigateur ou un autre appareil.'; return; }
     renderer.outputEncoding = THREE.sRGBEncoding; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     await new Promise(f => setTimeout(f, 30)); try { await Promise.race([Promise.all([document.fonts.load('700 21px "Roboto Slab"'), document.fonts.load('40px Lalezar', 'قهوة الحومة HOUMA 123')]), new Promise(f => setTimeout(f, 4000))]); } catch (_) { }
     W3 = makeScene(); if (saved && [4, 5, 6].includes(saved.n)) S.n = saved.n;
@@ -227,7 +229,7 @@
     seats = W3.setPlayers(S.n); W3.tick(0); bind(); resize(); S.ready = true; $('load').hidden = true; last = performance.now();
     if (saved && saved.G && saved.G.out && saved.G.over == null) { G = saved.G; Object.assign(S, { started: true, busy: false, byRank: saved.byRank }); Object.entries(G.claims).forEach(([k, n]) => S.say[k] = { t: claim(n, G.rank) }); layout({ d: .01 }); turn(); } else { stack(); $('rules').hidden = !!window.Net; }
     if (window.Net) { const pics = W3.names.map((_, i) => W3.portrait(renderer, i)); resize(); setInterval(pump, 80); Net.init({ event: netEvent, quit: quitNet, solo() { S.net = false; deal(); }, sound: () => soundOn(), pics, names: W3.names, playing: () => S.net && S.started && G && G.over == null }); }
-    ui(); requestAnimationFrame(frame); window.__game = { S, cards, burials, ui, labels, finish, W3, seats: () => seats, get G() { return G; }, step, render: () => renderer.render(W3.scene, W3.camera), info: () => renderer.info.render };
+    ui(); requestAnimationFrame(frame); window.__game = { S, cards, burials, ui, labels, finish, W3, seats: () => seats, get G() { return G; }, step, render: draw, info: () => renderer.info.render };
   }
   const hot = window.claude && window.claude.hot;
   if (hot && hot.snapshot) hot.snapshot(() => ({ n: S.n, G: S.started ? G : null, byRank: S.byRank }));
