@@ -21,7 +21,7 @@ const rooms = new Map(), id = n => { const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
 const clean = v => String(v || '').replace(/[\p{C}]/gu, '').replace(/\s+/g, ' ').trim().slice(0, 14);
 const put = (ws, m) => ws && ws.readyState === 1 && ws.send(JSON.stringify(m));
 const freeChar = (room, want, self) => { const used = new Set(room.seats.filter(s => s !== self && !s.bot).map(s => s.char)); return Number.isInteger(want) && want >= 0 && want < 6 && !used.has(want) ? want : [0, 1, 2, 3, 4, 5].find(c => !used.has(c)); };
-const seatsOf = room => room.seats.map(s => ({ name: s.name, char: s.char, bot: !!s.bot, off: !s.bot && !s.ws }));
+const seatsOf = room => room.seats.map(s => ({ name: s.name, char: s.char, kit: s.kit ?? null, bot: !!s.bot, off: !s.bot && !s.ws }));
 const each = (room, fn) => room.seats.forEach((s, k) => s.ws && put(s.ws, fn(s, k)));
 const humans = room => room.seats.filter(s => !s.bot);
 
@@ -31,13 +31,18 @@ function newHost(room) { const h = humans(room); if (!h.some(s => s.token === ro
 
 function start(room) {
   room.seats = humans(room).filter(s => s.ws); while (room.seats.length < room.n) { const c = freeChar({ seats: room.seats.map(s => ({ ...s, bot: false })) }, -1); room.seats.push({ bot: true, char: c, name: BOTS[c] }); }
+  const kits = [0, 1, 2, 3, 4, 5, 6]; for (let i = 6; i > 0; i--) { const j = crypto.randomInt(i + 1); [kits[i], kits[j]] = [kits[j], kits[i]]; } room.seats.forEach((s, i) => s.kit = kits[i]); // un maillot au hasard chacun, tous différents
   const deck = Array.from({ length: 40 }, (_, i) => i); for (let i = 39; i > 0; i--) { const j = crypto.randomInt(i + 1); [deck[i], deck[j]] = [deck[j], deck[i]]; }
   const n = room.n, first = room.next != null ? room.seats.findIndex(s => s.token === room.next) : -1, f = first >= 0 ? first : crypto.randomInt(n), hands = Array.from({ length: n }, () => []); deck.forEach((c, i) => hands[(f + i) % n].push(c));
   room.g = Rules.fresh(n, hands, f); room.phase = 'play'; room.until = Date.now() + 4300 / FAST;
-  each(room, (s, k) => ({ t: 'start', n, me: k, first: f, hand: room.g.hands[k], counts: hands.map(h => h.length), seats: seatsOf(room) })); next(room);
+  const pre = room.g.hands.map(h => h.slice()), bury = pre.flatMap((h, k) => Rules.full(room.g, k).map(r => [k, r])); bury.forEach(([k, r]) => Rules.bury(room.g, k, r)); if (bury.length) room.until += (900 + bury.length * 1750) / FAST;
+  each(room, (s, k) => ({ t: 'start', n, me: k, first: f, hand: pre[k], counts: pre.map(h => h.length), bury, seats: seatsOf(room) })); next(room);
 }
-function state(room, k) { const g = room.g; put(room.seats[k].ws, { t: 'state', n: g.n, me: k, seats: seatsOf(room), hand: g.hands[k], counts: g.hands.map(h => h.length), pile: g.pile.length, last: g.last && { k: g.last.k, n: g.last.ids.length }, rank: g.rank, turn: g.turn, big: g.big, claims: g.claims }); }
+function state(room, k) { const g = room.g; put(room.seats[k].ws, { t: 'state', n: g.n, me: k, seats: seatsOf(room), hand: g.hands[k], counts: g.hands.map(h => h.length), pile: g.pile.length, last: g.last && { k: g.last.k, n: g.last.ids.length }, rank: g.rank, turn: g.turn, big: g.big, claims: g.claims, out: g.out, dead: g.dead }); }
 
+// geste (machette ou cigarette) : une fois par minute et par siège, montré au reste de la table
+function geste(room, k, g) { const s = room.seats[k], now = Date.now(); s.rest = s.rest || [0, 0]; if (s.rest[g] > now) return; s.rest[g] = now + 58000; room.seats.forEach((x, q) => q !== k && put(x.ws, { t: 'geste', k, g })); }
+const auto = (room, k, p, g) => { if (room.seats[k].bot && Math.random() < p) setTimeout(() => room.phase === 'play' && room.seats[k] && geste(room, k, g ?? +(Math.random() < .6)), 1200 / FAST); };
 // programme la suite : ordinateur, joueur absent, ou joueur présent trop lent
 function next(room) {
   clearTimeout(room.timer); const g = room.g; if (room.phase !== 'play') return;
@@ -46,13 +51,13 @@ function next(room) {
   room.timer = setTimeout(() => { const k = g.turn; if (g.last && Rules.doubt(g, k)) return accuse(room, k); const c = Rules.choose(g, k); cast(room, k, c.ids, c.rank); }, Math.max(0, room.until - Date.now()) + ms / FAST);
 }
 function cast(room, k, ids, rank) {
-  const g = room.g; Rules.play(g, k, ids, rank);
+  const g = room.g; auto(room, k, .07); Rules.play(g, k, ids, rank);
   if (g.over != null) each(room, () => ({ t: 'over', k: g.over })); else { room.until = Date.now() + 700 / FAST; each(room, (s, q) => ({ t: 'cast', k, n: ids.length, rank: g.rank, ...(q === k ? { ids } : {}) })); }
   next(room);
 }
 function accuse(room, k) {
-  const g = room.g, ids = g.last.ids.slice(); Rules.settle(g, k); room.until = Date.now() + (5000 + ids.length * 120) / FAST;
-  each(room, (s, q) => ({ t: 'accuse', k, ids, hand: g.hands[q] })); next(room);
+  const g = room.g, ids = g.last.ids.slice(), t = g.last.k, { loser } = Rules.settle(g, k), bury = []; auto(room, loser === k ? t : k, .3, 0); if (g.over == null) for (const r of Rules.full(g, loser)) if (g.over == null) { Rules.bury(g, loser, r); bury.push(r); } room.until = Date.now() + (5000 + ids.length * 120 + bury.length * 1800) / FAST;
+  each(room, (s, q) => ({ t: 'accuse', k, ids, bury, hand: g.hands[q] })); next(room);
 }
 function bye(room, s, forever) {
   s.ws = null; if (room.phase === 'play') { if (forever) { Object.assign(s, { bot: true, token: null, name: BOTS[s.char] }); } newHost(room); seatsChanged(room); if (room.seats[room.g.turn] === s) next(room); }
@@ -74,7 +79,7 @@ wss.on('connection', ws => {
       const back = m.token && r.seats.find(s => !s.bot && s.token === m.token);
       if (back && !(back.ws && m.fresh)) { sit(r, back); if (r.phase === 'play') { seatsChanged(r); state(r, r.seats.indexOf(back)); if (r.seats[r.g.turn] === back) next(r); } else lobby(r); return; }
       if (m.back) return put(ws, { t: 'err', why: 'table' }); if (!name) return put(ws, { t: 'err', why: 'nom' });
-      if (r.phase === 'play') { const s = r.seats.find(s => s.bot); if (!s) return put(ws, { t: 'err', why: 'pleine' }); const c = freeChar(r, m.char); const other = r.seats.find(x => x.bot && x !== s && x.char === c); if (other) { other.char = s.char; other.name = BOTS[other.char]; } Object.assign(s, { bot: false, token: id(20), name, char: c }); sit(r, s); seatsChanged(r); state(r, r.seats.indexOf(s)); if (r.seats[r.g.turn] === s) next(r); return; }
+      if (r.phase === 'play') { const s = r.seats.find((s, q) => s.bot && !r.g.out.includes(q)); if (!s) return put(ws, { t: 'err', why: 'pleine' }); const c = freeChar(r, m.char); const other = r.seats.find(x => x.bot && x !== s && x.char === c); if (other) { other.char = s.char; other.name = BOTS[other.char]; } Object.assign(s, { bot: false, token: id(20), name, char: c }); sit(r, s); seatsChanged(r); state(r, r.seats.indexOf(s)); if (r.seats[r.g.turn] === s) next(r); return; }
       if (r.phase === 'over') r.seats = humans(r); if (r.seats.length >= 6) return put(ws, { t: 'err', why: 'pleine' }); const s = { token: id(20), name, char: freeChar(r, m.char) }; r.seats.push(s); r.n = Math.max(r.n, r.seats.length); sit(r, s); return lobby(r);
     }
     const k = room.seats.indexOf(seat), g = room.g; if (k < 0) return;
@@ -82,11 +87,12 @@ wss.on('connection', ws => {
     if (m.t === 'lobby') return room.phase !== 'play' && put(ws, { t: 'lobby', code: room.code, n: room.n, me: k, host: room.host === seat.token, seats: seatsOf(room), playing: false });
     if (m.t === 'size' && room.host === seat.token && room.phase !== 'play' && [4, 5, 6].includes(m.n)) { if (m.n >= humans(room).length) room.n = m.n; return lobby(room); }
     if (m.t === 'start' && room.host === seat.token && room.phase !== 'play') return start(room);
+    if (m.t === 'geste') { if (room.phase === 'play' && (m.g === 0 || m.g === 1)) geste(room, k, m.g); return; }
     if (m.t !== 'cast' && m.t !== 'accuse') return;
     const go = () => {
       if (room !== (seat && room) || !seat || room.phase !== 'play' || room.g !== g || g.turn !== k || g.over != null) return put(ws, { t: 'nope' });
       if (m.t === 'accuse') return g.last ? accuse(room, k) : put(ws, { t: 'nope' });
-      const ids = m.ids, ok = Array.isArray(ids) && ids.length >= 1 && ids.length <= Rules.MAX && new Set(ids).size === ids.length && ids.every(i => g.hands[k].includes(i)) && (g.rank != null || (Number.isInteger(m.rank) && m.rank >= 0 && m.rank < 10));
+      const ids = m.ids, ok = Array.isArray(ids) && ids.length >= 1 && ids.length <= Rules.MAX && new Set(ids).size === ids.length && ids.every(i => g.hands[k].includes(i)) && (g.rank != null || (Number.isInteger(m.rank) && m.rank >= 0 && m.rank < 10 && !g.dead.includes(m.rank)));
       ok ? cast(room, k, ids, m.rank) : put(ws, { t: 'nope' });
     }; const wait = room.until - Date.now(); wait > 0 ? setTimeout(go, wait) : go();
   });
