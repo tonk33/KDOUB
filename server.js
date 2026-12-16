@@ -2,14 +2,16 @@
 // chaque joueur ne reçoit que les siennes, donc personne ne peut tricher en regardant le code.
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 const { WebSocketServer } = require('ws');
-const Rules = require('./public/rules.js');
+// si le dossier « public » a été déposé à plat sur GitHub, le jeu marche quand même
+const PUB = fs.existsSync(path.join(__dirname, 'public', 'rules.js')) ? path.join(__dirname, 'public') : __dirname;
+const Rules = require(path.join(PUB, 'rules.js'));
 
-const PORT = process.env.PORT || 3000, PUB = path.join(__dirname, 'public'), FAST = +process.env.KDOUB_FAST || 1; // FAST : tests seulement
+const PORT = process.env.PORT || 3000, FAST = +process.env.KDOUB_FAST || 1; // FAST : tests seulement
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mp3': 'audio/mpeg' };
-const FILES = new Map(fs.readdirSync(PUB).map(f => ['/' + f, f]));
+const FILES = new Map(fs.readdirSync(PUB).filter(f => TYPES[path.extname(f)] && f !== 'server.js' && f !== 'test.js').map(f => ['/' + f, f]));
 const server = http.createServer((q, r) => {
   const u = q.url.split('?')[0];
-  if (u === '/sante') { r.writeHead(200); return r.end('ok'); }
+  if (/^\/(api\/)?(sante|health|healthz|healthcheck|ready|status|ping|up)\/?$/.test(u)) { r.writeHead(200); return r.end('ok'); }
   const f = u === '/' ? 'index.html' : FILES.get(u);
   if (!f || !['GET', 'HEAD'].includes(q.method)) { r.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' }); return r.end('Introuvable'); }
   r.writeHead(200, { 'content-type': TYPES[path.extname(f)] || 'application/octet-stream', 'cache-control': /mp3$|three/.test(f) ? 'public, max-age=604800' : 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer' });
