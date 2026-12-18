@@ -7,20 +7,16 @@ Une table, un lien, 4 à 6 joueurs, sur téléphone ou ordinateur. Les places vi
 1. Décompressez le zip.
 2. Créez un compte sur https://github.com, puis un nouveau dépôt (New repository). Nommez-le `kdoub`, laissez-le en « Private ».
 3. Dans ce dépôt, cliquez « uploading an existing file » et glissez **tout le contenu** du dossier `kdoub-site` (le dossier `public` compris, pas le dossier parent). Validez avec « Commit changes ».
-4. Créez un compte sur https://render.com avec votre compte GitHub.
-5. Cliquez New, puis Web Service, et choisissez le dépôt `kdoub`.
-6. Vérifiez ces trois champs, puis lancez :
-   - Build Command : `npm install`
-   - Start Command : `npm start`
-   - Instance Type : `Free`
-7. Après 2 à 4 minutes, Render affiche l'adresse du site (du type `https://kdoub-xxxx.onrender.com`).
+4. Allez sur https://railway.com et connectez-vous avec votre compte GitHub (pas de carte bancaire).
+5. New Project, puis Deploy from GitHub repo, et choisissez `kdoub`. Attendez que le bloc passe au vert.
+6. Cliquez le bloc, puis Settings, Networking, Generate Domain : c'est l'adresse du jeu.
 
 ## À savoir
 
-- Sur l'offre gratuite, le site s'endort après 15 minutes sans joueurs. Le premier qui l'ouvre attend environ une minute.
+- Sur l'offre gratuite de Railway, le site peut s'endormir sans joueurs : le premier qui l'ouvre attend un peu.
 - Les tables sont gardées en mémoire : si le site redémarre, il faut recréer une table.
 - Un joueur absent est remplacé par l'ordinateur jusqu'à son retour. Un joueur trop lent (une minute) voit l'ordinateur jouer son coup.
-- Le bouton « + » du lecteur ajoute les musiques de chacun ; elles restent sur son appareil.
+- Le bouton « + » du lecteur ajoute un lien YouTube : toute la table écoute la même musique en même temps.
 
 ## Essayer chez soi
 

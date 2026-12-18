@@ -79,14 +79,16 @@ function next(room) {
   const s = room.seats[g.turn], ms = s.bot ? 1500 + Math.random() * 1500 : s.ws ? TURN_MS : 9000;
   room.timer = setTimeout(() => { const k = g.turn; if (g.last && Rules.doubt(g, k)) return accuse(room, k); const c = Rules.choose(g, k); cast(room, k, c.ids, c.rank); }, Math.max(0, room.until - Date.now()) + ms / FAST);
 }
+// sons de memes : tous les MP3 dont le nom commence par « meme » (on peut en ajouter sans rien changer d'autre)
+const MEMES = fs.readdirSync(PUB).filter(f => /^meme.*\.mp3$/i.test(f)), memeOf = (room, kind, n) => Rules.meme(room.mst || (room.mst = {}), MEMES, Date.now(), kind, n);
 function cast(room, k, ids, rank) {
   const g = room.g; auto(room, k, .07); Rules.play(g, k, ids, rank);
-  if (g.over != null) each(room, () => ({ t: 'over', k: g.over })); else { room.until = Date.now() + 700 / FAST; each(room, (s, q) => ({ t: 'cast', k, n: ids.length, rank: g.rank, ...(q === k ? { ids } : {}) })); }
+  if (g.over != null) each(room, () => ({ t: 'over', k: g.over })); else { const mm = !g.loud ? memeOf(room, 'cast', ids.length) : null; room.until = Date.now() + 700 / FAST; each(room, (s, q) => ({ t: 'cast', k, n: ids.length, rank: g.rank, ...(mm ? { meme: mm } : {}), ...(q === k ? { ids } : {}) })); }
   next(room);
 }
 function accuse(room, k) {
-  const g = room.g, ids = g.last.ids.slice(), t = g.last.k, { loser } = Rules.settle(g, k), bury = []; auto(room, loser === k ? t : k, .3, 0); if (g.over == null) for (const r of Rules.full(g, loser)) if (g.over == null) { Rules.bury(g, loser, r); bury.push(r); } room.until = Date.now() + (5000 + ids.length * 120 + bury.length * 1800) / FAST;
-  each(room, (s, q) => ({ t: 'accuse', k, ids, bury, hand: g.hands[q] })); next(room);
+  const g = room.g, ids = g.last.ids.slice(), t = g.last.k, size = g.pile.length, caught = Rules.lied(g), { loser } = Rules.settle(g, k), mm = (caught && memeOf(room, 'tmens', ids.length)) || memeOf(room, 'pile', size), bury = []; auto(room, loser === k ? t : k, .3, 0); if (g.over == null) for (const r of Rules.full(g, loser)) if (g.over == null) { Rules.bury(g, loser, r); bury.push(r); } room.until = Date.now() + (5000 + ids.length * 120 + bury.length * 1800) / FAST;
+  each(room, (s, q) => ({ t: 'accuse', k, ids, bury, hand: g.hands[q], ...(mm ? { meme: mm } : {}) })); next(room);
 }
 function bye(room, s, forever) {
   s.ws = null; if (room.phase === 'play') { if (forever) { Object.assign(s, { bot: true, token: null, name: BOTS[s.char] }); } newHost(room); seatsChanged(room); if (room.seats[room.g.turn] === s) next(room); }

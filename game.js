@@ -5,7 +5,7 @@
   // ---- état : G = partie (règles dans rules.js), S = affichage ----
   const NAMES = [['as', 'as'], ['deux', 'deux'], ['trois', 'trois'], ['quatre', 'quatre'], ['cinq', 'cinq'], ['six', 'six'], ['sept', 'sept'], ['valet', 'valets'], ['cavalier', 'cavaliers'], ['roi', 'rois']];
   const claim = (n, r) => `${n} ${NAMES[r][n > 1 ? 1 : 0]}`;
-  const S = { n: 4, byRank: true, gallery: false, zoom: null, ready: false, busy: true, started: false, sel: [], want: null, reveal: null, say: {}, msg: '', first: 0, net: false, wait: false, hold: false, me: 0, skip: false, mode: (() => { try { return localStorage.getItem('kdoub-mode') === '1'; } catch (_) { return false; } })() };
+  const S = { n: 4, byRank: true, gallery: false, zoom: null, ready: false, busy: true, started: false, sel: [], want: null, reveal: null, say: {}, msg: '', first: 0, net: false, wait: false, hold: false, me: 0, skip: false, game: (() => { try { return localStorage.getItem('kdoub-jeu') === 'gben' ? 'gben' : 'kdoub'; } catch (_) { return 'kdoub'; } })(), pend: null, tok: 0, dl: 0, mode: (() => { try { return localStorage.getItem('kdoub-mode') === '1'; } catch (_) { return false; } })() };
   const esc = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
   let G = null, renderer, W3, seats = [], cards = [], hover = null, run = 0, clock = 0, last = 0;
 
@@ -44,7 +44,7 @@
     return { D, h, s, w: ((per - 1) * step + CW * s) / (2 * w * D) * innerWidth, rows, per, step, low, top: (CH * s * (low + .5) + (rows - 1) * CH * s * .34) / (2 * h * D) * innerHeight };
   }
   function handSlot(i, n) { // éventail devant la caméra
-    const d = handDims(n), row = Math.floor(i / d.per), cnt = Math.min(d.per, n - row * d.per), u = i - row * d.per - (cnt - 1) / 2, a = -u * Math.min(.05, .42 / cnt), back = d.rows - 1 - row, id = G.hands[0][i], up = S.sel.includes(id) ? 1 : hover && hover.id === id ? .35 : 0;
+    const d = handDims(n), row = Math.floor(i / d.per), cnt = Math.min(d.per, n - row * d.per), u = i - row * d.per - (cnt - 1) / 2, a = -u * Math.min(.05, .42 / cnt), back = d.rows - 1 - row, id = G.hands[0][i], up = S.sel.includes(id) || S.pend === id ? 1 : hover && hover.id === id ? .35 : 0;
     return { parent: W3.camera, p: V(u * d.step, -d.h * d.D + CH * d.s * (d.low + back * .34 + up * .2) - Math.abs(u * a) * d.step * .5, -d.D + i * .011 + (hover && hover.id === id ? .14 : up * .004)), q: Q(-.06, 0, a), s: d.s * (hover && hover.id === id ? (S.big ? 1.07 : 1.15) : 1) };
   }
   function seatSlot(k, i, n) {
@@ -52,6 +52,10 @@
     const p = s.pos.clone().addScaledVector(f, 1.22 - i * .01).addScaledVector(r, u * sp).add(V(0, .63 - u * u * .004, 0));
     return { parent: W3.scene, p, q: new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), s.ry + Math.PI).multiply(Q(-.18, 0, 0)).multiply(Q(0, 0, a)), s: .42 };
   }
+  // Jeben gere3 : base face visible au centre, pioche à côté
+  const gb = () => !!(G && G.kind === 'gben');
+  function gPileSlot(id, i, n) { const a = (id * 37 % 13) / 13 - .5; return { parent: W3.scene, p: V(-.12 + a * .14 * (i < n - 1), .012 + i * .006, -.3 + (id * 17 % 7) / 7 * .1 * (i < n - 1)), q: Q(-Math.PI / 2, 0, Math.PI + a * (i < n - 1 ? 1.4 : .3)), s: .86, arc: .5, d: .4 }; }
+  function deckSlot(i) { return { parent: W3.scene, p: V(.95, .012 + i * .0095, -.45), q: Q(Math.PI / 2, 0, .5), s: .8, d: .35 }; }
   function pileSlot(id, i) { const a = id * 2.4 + i, r = .1 + (id * 37 % 11) / 11 * .42; return { parent: W3.scene, p: V(Math.cos(a) * r, .012 + i * .0105, -.5 + Math.sin(a) * r * .7), q: Q(Math.PI / 2, 0, id * 1.7 % 6.28), s: .86, arc: .6, d: .42 }; }
   // cimetière : un petit tas de 4 par valeur morte, rangés sur la planche
   function deadSlot(r, i) { const n = G.dead.indexOf(r), b = W3.grave, o = V((n % 5 - 2) * .232 + (i - 1.5) * .012, .062 + i * .006, (Math.floor(n / 5) - .5) * .36 - .035 + (i - 1.5) * .01).applyAxisAngle(V(0, 1, 0), b.ry); return { parent: W3.scene, p: V(b.x + o.x, o.y, b.z + o.z), q: new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), b.ry + (i - 1.5) * .05).multiply(Q(-Math.PI / 2, 0, 0)), s: .3, arc: .8, d: .6, delay: i * .09 }; }
@@ -66,6 +70,7 @@
     dock(); if (S.gallery) return cards.forEach((c, i) => { mask(c, -1); go(c, { ...gallerySlot(i), delay: extra.stagger ? i * .012 : 0 }); });
     if (!G) return; G.hands.forEach((h, k) => h.forEach((id, i) => { mask(cards[id], k ? k * 2 + i : -1); go(cards[id], { ...(k ? seatSlot(k, i, h.length) : handSlot(i, h.length)), ...extra }); }));
     (G.dead || []).forEach(r => [0, 1, 2, 3].forEach(i => { const c = cards[r + i * 10]; mask(c, -1); go(c, { ...deadSlot(r, i), ...(extra.d && extra.d < .1 ? extra : {}) }); }));
+    if (gb()) { G.deck.forEach((id, i) => { mask(cards[id], i); go(cards[id], { ...deckSlot(i), ...extra }); }); const tp = Gben.top(G), big = (hover && hover.id === tp) || S.bz; G.pile.forEach((id, i) => { mask(cards[id], -1); go(cards[id], id === tp && big ? { parent: W3.camera, p: V(0, .12, -3), q: Q(0, 0, 0), s: view().h * 3 * .62 / CH, d: .2 } : { ...gPileSlot(id, i, G.pile.length), ...extra }); }); return labels(); }
     G.pile.forEach((id, i) => { const j = S.reveal ? S.reveal.indexOf(id) : -1; mask(cards[id], j >= 0 ? -1 : i); go(cards[id], { ...(j >= 0 ? revealSlot(j, S.reveal.length) : pileSlot(id, i)), ...extra }); }); labels();
   }
   const sortHand = () => G.hands[0].sort((a, b) => S.byRank ? a % 10 - b % 10 || a - b : a - b);
@@ -77,6 +82,7 @@
   // ---- distribution : toutes les cartes, une par une ----
   // given (en ligne) : mains déjà décidées par le serveur
   function deal(given) {
+    if (S.game === 'gben' && !S.net && !given) return gDeal();
     if (!given || !given.hands) given = null; if (!given) W3.shuffleKits(); run++; Object.assign(S, { gallery: false, zoom: null, sel: [], want: null, reveal: null, say: {}, busy: true, started: true, msg: 'Distribution…' }); hover = null; S.wait = S.hold = false; $('end').hidden = true; $('rules').hidden = true;
     const deck = given ? given.order : stack(), hands = Array.from({ length: S.n }, () => []); if (given) stack(deck);
     const plan = deck.map((id, i) => { const k = given ? given.hands.findIndex(h => h.includes(id)) : (i + 1) % S.n; hands[k].push(id); return { id, k, i, j: hands[k].length - 1 }; });
@@ -94,8 +100,8 @@
   const own = (k, ids) => { const H = G.hands[k], miss = ids.filter(id => !H.includes(id)), spare = H.filter(id => !ids.includes(id)); miss.forEach((id, i) => spare[i] != null && swap(spare[i], id)); };
 
   // ---- gestes : un bouton et une touche chacun, une fois par minute. En ligne, toute la table les voit ----
-  const REST = 60, ready = {}; // ready[siège:geste] = moment où il redevient possible
-  function gesture(k, g, force) { if (!S.started || !G || !S.ready) return false; const key = k + ':' + g, now = Date.now(); if (!force && (ready[key] || 0) > now) return false; if (!still && !W3.act(k ? seats[k].body : null, g, { char: S.char || 0, kit: (S.net ? S.kit : seats[0].kit) || 0, snd: Music.fx })) return false; ready[key] = now + REST * 1000; return true; }
+  const REST = 60, ready = {}; let machAt = 0; // machAt : dernier son de machette, pour ne jamais en superposer deux // ready[siège:geste] = moment où il redevient possible
+  function gesture(k, g, force) { if (!S.started || !G || !S.ready) return false; const key = k + ':' + g, now = Date.now(); if (!force && (ready[key] || 0) > now) return false; if (!still && !W3.act(k ? seats[k].body : null, g, { char: S.char || 0, kit: (S.net ? S.kit : seats[0].kit) || 0, snd: Music.fx })) return false; ready[key] = now + REST * 1000; if (g === 0 && now - machAt > 6000) { machAt = now; setTimeout(() => Music.meme('machette.mp3'), 300); } return true; } // la machette a son propre son
   function myGesture(g) { if (S.gallery || !gesture(0, g)) return; if (S.net) Net.send({ t: 'geste', g }); restUI(); }
   const botGesture = (k, p, g) => { if (!S.net && k && Math.random() < p) gesture(k, g == null ? +(Math.random() < .6) : g); };
   function restUI() { ['ges0', 'ges1'].forEach((id, g) => { const left = Math.max(0, ((ready['0:' + g] || 0) - Date.now()) / 1000), b = $(id); b.disabled = left > 0; b.style.setProperty('--r', left / REST); b.lastElementChild.textContent = left > 0 ? Math.ceil(left) : b.dataset.k; }); }
@@ -108,17 +114,52 @@
     if (!k) { if (!G.last) S.msg = 'À vous d’ouvrir : choisissez vos cartes et ce que vous annoncez'; else S.msg = `${who(G.last.k)} annonce ${claim(G.last.ids.length, G.rank)}. Vous le croyez ?`; return ui(); }
     ui(); if (S.net) return; after((1300 + Math.random() * 1300) * (G.out.includes(0) ? .5 : 1), () => { if (G.last && Rules.doubt(G, k)) return accuse(k); const c = Rules.choose(G, k); cast(k, c.ids, c.rank); });
   }
-  function cast(k, ids, rank) {
+  // en solo, la page tire elle-même les sons, avec les mêmes règles que le serveur
+  const MEMES = window.MEMES || ['meme-1.mp3', 'meme-2.mp3', 'meme-3.mp3', 'meme-4.mp3'], mst = {}, memeOf = (kind, n) => Rules.meme(mst, MEMES, performance.now(), kind, n);
+  function cast(k, ids, rank, mm) {
     if (S.busy) return; S.hold = true; const was = G.out.length; Rules.play(G, k, ids, rank); if (G.out.length > was) left(was); if (G.over != null) return finish();
     if (Object.keys(G.claims).length === 1) S.say = {}; S.say[k] = { t: claim(ids.length, G.rank) }; S.talk = k; S.msg = `${poss(k, 'jette', 'jetez')} ${claim(ids.length, G.rank)}`; if (!k) { S.sel = []; S.want = null; S.wait = false; } hover = null;
-    Music.flick(); if (G.loud) Music.three(); botGesture(k, .07); layout(); ui(); after(k ? 500 : 700, turn);
+    Music.flick(); if (G.loud) Music.three(); else { const f = S.net ? mm : memeOf('cast', ids.length); if (f) setTimeout(() => Music.meme(f), 350); } botGesture(k, .07); layout(); ui(); after(k ? 500 : 700, turn);
   }
   function accuse(k) {
     if (S.busy || !G.last) return; S.busy = true; S.wait = false; tickTimer(); const t = G.last.k, n = G.last.ids.length, r = G.rank; S.say[k] = { t: 'TMENS !', hot: 1 }; S.talk = k; S.sel = []; hover = null; S.msg = `${poss(k, 'dit', 'dites')} « tmens » à ${t ? who(t) : 'vous'}`.replace('à vous', 'contre vous'); Music.hit(); ui(); labels();
     after(900, () => { S.reveal = G.last.ids.slice(); layout(); after(900 + n * 120, () => {
-      const size = G.pile.length, lie = Rules.lied(G); Music.hit(); S.msg = (lie ? poss(t, 'a menti', 'avez menti') : poss(t, 'disait vrai', 'disiez vrai')) + ` : ${lie ? (t ? 'il' : 'vous') : k ? who(k) : 'vous'} ${(lie ? t : k) ? 'ramasse' : 'ramassez'} ${size} carte${size > 1 ? 's' : ''}`; S.say[t] = { t: lie ? 'Menteur !' : 'C’était vrai', hot: lie, vrai: !lie }; S.talk = t; botGesture(lie ? k : t, .3, 0); ui();
+      const size = G.pile.length, lie = Rules.lied(G); Music.hit(); { const f = S.net ? S.meme : (lie && memeOf('tmens', n)) || memeOf('pile', size); if (f) setTimeout(() => Music.meme(f), 250); } S.msg = (lie ? poss(t, 'a menti', 'avez menti') : poss(t, 'disait vrai', 'disiez vrai')) + ` : ${lie ? (t ? 'il' : 'vous') : k ? who(k) : 'vous'} ${(lie ? t : k) ? 'ramasse' : 'ramassez'} ${size} carte${size > 1 ? 's' : ''}`; S.say[t] = { t: lie ? 'Menteur !' : 'C’était vrai', hot: lie, vrai: !lie }; S.talk = t; botGesture(lie ? k : t, .3, 0); ui();
       after(2300, () => { const was = G.out.length, { loser } = Rules.settle(G, k); let list = []; if (S.net) { list = S.bury.map(r => [loser, r]); fixHand(loser ? S.after : S.after.concat(S.bury.flatMap(r => [r, r + 10, r + 20, r + 30]))); } else list = Rules.full(G, loser).map(r => [loser, r]);
         S.reveal = null; S.say = {}; S.talk = null; sortHand(); layout({ arc: .4, d: .6 }); if (G.out.length > was) left(was); ui(); after(list.length ? 1000 : 900, () => burials(list, turn)); }); }); });
+  }
+  // ---- Jeben gere3 (solo) ----
+  const gWord = id => Gben.name(id);
+  function gDeal() {
+    run++; if (S.n !== 4) { S.n = 4; seats = W3.setPlayers(4); } Object.assign(S, { gallery: false, zoom: null, sel: [], want: null, reveal: null, say: {}, busy: true, started: true, pend: null, msg: 'Distribution…' }); hover = null; S.wait = S.hold = false; $('end').hidden = true; $('rules').hidden = true;
+    const deck = stack(), first = Math.floor(Math.random() * 4); G = Gben.fresh(deck.slice().reverse(), first); const count = S.shown = Array(4).fill(0); ui();
+    // le paquet est posé au centre : on le déplace sur la pioche, puis 5 cartes chacun et une sur la base
+    const plan = []; G.hands.forEach((h, k) => h.forEach((id, j) => plan.push({ id, k, j }))); plan.sort((a, b) => a.j - b.j || (a.k - first + 3) % 4 - (b.k - first + 3) % 4);
+    G.deck.forEach((id, i) => go(cards[id], { ...deckSlot(i), delay: 0, d: .5 })); plan.forEach(({ id, k, j }, i) => { mask(cards[id], k ? k * 2 + j : -1, true); go(cards[id], { ...(k ? seatSlot(k, j, 5) : handSlot(j, 5)), delay: still ? 0 : .6 + i * .09, d: .4, arc: k ? .7 : 0, snd: () => { count[k]++; labels(); Music.flick(); } }); });
+    const t = G.pile[0]; mask(cards[t], -1, true); go(cards[t], { ...gPileSlot(t, 0, 1), delay: still ? 0 : .6 + plan.length * .09 + .2 });
+    const id = run; setTimeout(() => { if (id !== run) return; S.shown = null; S.busy = false; sortHand(); layout(); S.msg = `Sur la base : ${gWord(t)}. ${first ? who(first) + ' commence' : 'Vous commencez'}`; ui(); after(1300, gTurn); }, still ? 80 : (.6 + plan.length * .09 + .9) * 1000);
+  }
+  function gTurn() {
+    S.hold = false; if (G.over != null) return finish(); const k = G.turn;
+    const tok = ++S.tok, attack = G.debt || G.skip;
+    if (!k) {
+      S.msg = G.debt ? `${G.debt} cartes pour vous` : G.skip ? 'On vous fait passer votre tour' : Gben.legal(G, 0).length ? 'À vous' : 'Rien à jouer : piochez une carte';
+      // après un 2 ou un as : quelques secondes pour répondre, sinon on subit
+      if (attack) { S.dl = Date.now() + 4000; after(4000, () => S.tok === tok && mine() && gDraw(0)); }
+      layout({ d: .2 }); return ui();
+    }
+    ui(); after(attack ? 1500 + Math.random() * 1500 : 1100 + Math.random() * 1100, () => { const c = Gben.choose(G, k); c ? gPlay(k, c.id, c.fam) : gDraw(k); });
+  }
+  function gPlay(k, id, choice) {
+    if (S.busy && k) return; S.tok++; S.dl = 0; const was = G.out.length, ev = Gben.play(G, k, id, choice), v = Gben.val(id); S.pend = null; hover = null;
+    let t = gWord(id); if (v === 6) t += ` → ${Gben.FAM[G.fam]}`; S.say = { [k]: { t, hot: v === 0 || v === 1 } }; S.talk = k;
+    S.msg = `${poss(k, 'joue', 'jouez')} ${gWord(id)}` + (v === 6 ? ` : on joue ${Gben.FAM[G.fam]}` : ev.skip != null ? ` : ${ev.skip ? who(ev.skip) + ' doit passer son tour' : 'vous devez passer votre tour'}` : ev.debt ? ` : ${ev.debt} cartes pour ${G.turn ? who(G.turn) : 'vous'}` : '');
+    if (ev.mixed) S.msg += '. La base est remélangée dans la pioche'; Music.flick(); if (v === 0 || v === 1) Music.hit(); botGesture(k, .05);
+    if (G.out.length > was) left(was); sortHand(); layout(); ui(); if (G.over != null) return after(900, finish); after(k ? 700 : 600, gTurn);
+  }
+  function gDraw(k) {
+    S.tok++; S.dl = 0; const mixed = G.mixed, got = Gben.draw(G, k); S.say = { [k]: { t: got.length ? `Pioche ${got.length}` : 'Passe' } }; S.talk = k; S.msg = `${poss(k, got.length > 1 ? `pioche ${got.length} cartes` : got.length ? 'pioche' : 'passe', got.length > 1 ? `piochez ${got.length} cartes` : got.length ? 'piochez' : 'passez')}`;
+    if (!k && got.length) S.msg += ' : ' + got.map(gWord).join(', '); if (G.mixed !== mixed) S.msg += '. La base est remélangée dans la pioche'; Music.flick(); sortHand(); layout({ arc: .3, d: .45 }); ui(); after(k ? 800 : 1000, gTurn);
   }
   function left(from) { G.out.slice(from).forEach(k => { S.say[k] = { t: 'Sorti !', vrai: 1 }; S.msg = `${poss(k, 'est sorti', 'êtes sorti')}`; }); labels(); }
   function finish() {
@@ -132,32 +173,43 @@
   // en ligne : compte à rebours visible seulement dans les dernières secondes
   let clockT; function tickTimer() { clearInterval(clockT); $('timer').hidden = true; if (!S.net || !G || G.turn || S.busy || G.over != null) return; const end = Date.now() + 60000; clockT = setInterval(() => { const s = Math.ceil((end - Date.now()) / 1000); $('timer').hidden = s > 15 || !mine(); $('timer').textContent = Math.max(0, s); if (s < 0) clearInterval(clockT); }, 250); }
   function ui() {
-    document.querySelectorAll('#n button').forEach(b => b.setAttribute('aria-pressed', +b.value === S.n)); $('sort').textContent = S.byRank ? 'Par famille' : 'Par valeur'; $('all').setAttribute('aria-pressed', S.gallery); $('all').textContent = S.gallery ? 'Retour' : '40 cartes'; $('tags').hidden = S.gallery || !S.started;
+    document.querySelectorAll('#n button').forEach(b => { b.setAttribute('aria-pressed', +b.value === S.n); b.disabled = S.game === 'gben' && !S.net; }); $('sort').textContent = S.byRank ? 'Par famille' : 'Par valeur'; $('all').setAttribute('aria-pressed', S.gallery); $('all').textContent = S.gallery ? 'Retour' : '40 cartes'; $('tags').hidden = S.gallery || !S.started;
+    if (!G) { $('gact').hidden = $('couleur').hidden = true; }
     const my = mine() && !S.gallery, n = S.sel.length, open = my && G.rank == null; $('glow').classList.toggle('on', !!my); $('st').classList.toggle('show', S.gallery || !!(G && S.started && G.over == null && G.out.includes(0)));
+    const g = gb(); $('gact').hidden = !g || !my || S.pend != null || (!G.debt && !G.skip && Gben.legal(G, 0).length > 0); /* piocher seulement quand rien ne passe */ $('couleur').hidden = !g || !my || S.pend == null; if (g) { { const s = S.dl ? Math.max(0, Math.ceil((S.dl - Date.now()) / 1000)) : 0; $('pioche').textContent = (G.skip ? 'Passer' : G.debt ? `Piocher ${G.debt}` : 'Piocher') + (s ? ` (${s})` : ''); } $('act').hidden = true; $('st').classList.toggle('show', !S.gallery && G.over == null); status(); labels(); dock(); return; }
     $('act').hidden = !my || !(n || G.last); $('tmens').hidden = !my || !G.last; $('jet').hidden = !n; $('less').hidden = $('more').hidden = !open; if (n && G) $('throw').textContent = `Jeter ${claim(n, rankNow())}`; status(); labels(); dock();
   }
   function status() { const t = !S.ready || !S.started && !S.gallery ? '' : S.gallery ? (S.zoom != null ? Cards.name(cards[S.zoom].s, cards[S.zoom].r) : hover ? Cards.name(hover.s, hover.r) : 'Touchez une carte pour l’agrandir') : (G && G.out.includes(0) ? 'Vous êtes sorti. ' : '') + S.msg; if ($('st').textContent !== t) $('st').textContent = t; }
   function dock() { const gb = $('gestes'); gb.hidden = !S.started || !G || S.gallery || !$('end').hidden; gb.style.bottom = G ? Math.round(handDims(Math.max(1, G.hands[0].length), innerWidth >= 760).top + 14) + 'px' : '0';  $('dock').style.bottom = S.gallery || !G ? '8px' : (d => Math.round(d.top + 10 + (S.sel.length ? CH * d.s * .2 / (2 * d.h * d.D) * innerHeight : 0)) + 'px')(handDims(Math.max(1, G.hands[0].length))); }
   function labels() { if (!seats.length) return; const c = S.shown || (G ? G.hands.map(h => h.length) : []); $('tags').innerHTML = seats.map((s, i) => i ? `<div class="${G && !S.busy && G.turn === i ? 'on' : ''}">${S.say[i] ? `<q class="${S.say[i].hot ? 'hot' : S.say[i].vrai ? 'vrai' : S.say[i].dead ? 'mort' : S.talk === i ? 'new' : ''}">${S.say[i].t}</q>` : ''}<span><b>${esc(s.name)}</b> ${G && G.out.includes(i) ? 'sorti' : c[i] || 0}</span></div>` : '').join(''); placeTags(); }
+  // loupe au coin de la planche ME9BARA : un clic pour voir les cartes mortes de près, un autre pour revenir
+  const gzv = [];
+  function loupe() {
+    const el = $('gzoom'), on = S.started && G && !gb() && !S.gallery && S.ready; if (!on && cam.tg) graveView(false); el.hidden = !on; if (!on) return;
+    const b = W3.grave, o = V(.6, .03, .43).applyAxisAngle(V(0, 1, 0), b.ry); (gzv[0] || (gzv[0] = V(0, 0, 0))).set(b.x + o.x, o.y, b.z + o.z).project(W3.camera); const v = gzv[0];
+    if (cam.tg) { el.style.left = ''; el.style.top = ''; el.classList.add('back'); return; } el.classList.remove('back'); const x = (v.x + 1) / 2 * innerWidth, y = (1 - v.y) / 2 * innerHeight; el.style.visibility = v.z > 1 || x < 0 || y < 0 || x > innerWidth || y > innerHeight ? 'hidden' : ''; el.style.left = Math.round(Math.min(x, innerWidth - 92)) + 'px'; el.style.top = Math.round(y) + 'px';
+  }
+  function graveView(v) { cam.tg = v ? 1 : 0; const el = $('gzoom'); el.setAttribute('aria-pressed', v); el.setAttribute('aria-label', v ? 'Revenir à la table' : 'Voir ME9BARA de près'); el.title = el.getAttribute('aria-label'); el.textContent = v ? 'Revenir' : ''; if (!v) el.append(lens); }
+  const lens = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   function placeTags() { const v = V(0, 0, 0); seats.forEach((s, i) => { const el = $('tags').children[i - 1]; if (!i || !el) return; v.copy(s.pos).setY(2.1).project(W3.camera); if (v.z < 1 && Math.abs(v.x) > .96) v.copy(s.pos).setY(.95).project(W3.camera); const w = el.offsetWidth / 2 + 6, side = i < seats.length / 2 ? -1 : 1, back = v.z >= 1, x = back ? (side < 0 ? w : innerWidth - w) : Math.max(w, Math.min(innerWidth - w, (v.x * .5 + .5) * innerWidth)), top = $('hd').offsetHeight + (S.say[i] ? (S.say[i].hot ? 78 : 68) : 34); el.style.transform = `translate(${x}px,${Math.max(top, Math.min(innerHeight * .62, (-v.y * .5 + .5) * innerHeight))}px) translate(-50%,-100%)`; }); }
 
   // ---- caméra ----
-  const cam = { yaw: 0, pitch: 0, ty: 0, tp: 0, z: 1 };
-  function aim() { const p = innerWidth / innerHeight, c = W3.camera, far = p < 1 ? 1 + (1 - p) * .55 : 1, r = 7.1 * far * cam.z; c.fov = p < 1 ? 49 + (1 - p) * 30 : 49; const el = .43 + cam.pitch + (p < 1 ? .08 : 0); c.position.set(Math.sin(cam.yaw) * Math.cos(el) * r, Math.sin(el) * r, Math.cos(cam.yaw) * Math.cos(el) * r); c.lookAt(0, p < 1 ? Math.max(.1, .95 - (1 - p) * 1.7) : .62 + Math.max(0, 1.4 - p) * .8, 0); c.updateMatrixWorld(); }
+  const cam = { yaw: 0, pitch: 0, ty: 0, tp: 0, z: 1, g: 0, tg: 0 };
+  function aim() { const p = innerWidth / innerHeight, c = W3.camera, far = p < 1 ? 1 + (1 - p) * .55 : 1, r = 7.1 * far * cam.z; c.fov = p < 1 ? 49 + (1 - p) * 30 : 49; const el = .43 + cam.pitch + (p < 1 ? .08 : 0); c.position.set(Math.sin(cam.yaw) * Math.cos(el) * r, Math.sin(el) * r, Math.cos(cam.yaw) * Math.cos(el) * r); const ly = p < 1 ? Math.max(.1, .95 - (1 - p) * 1.7) : .62 + Math.max(0, 1.4 - p) * .8, b = W3.grave, k = cam.g * cam.g * (3 - 2 * cam.g); if (k > .001) { const d = p < 1 ? 2.4 / Math.min(1, p * 1.4) : 2.05; c.position.lerp(V(b.x + Math.sin(b.ry) * .45 * d, d, b.z + Math.cos(b.ry) * .45 * d), k); c.fov += (Math.min(c.fov, 52) - c.fov) * k; } c.lookAt(V(0, ly, 0).lerp(V(b.x, 0, b.z - (p < 1 ? .18 : .1)), k)); c.updateProjectionMatrix(); c.updateMatrixWorld(); }
   function resize() { renderer.setPixelRatio(Math.min(2, devicePixelRatio)); renderer.setSize(innerWidth, innerHeight, false); W3.camera.aspect = innerWidth / innerHeight; W3.fit(innerWidth / innerHeight); aim(); W3.camera.updateProjectionMatrix(); if (S.ready) { if (G && !S.shown) layout({ d: .15, arc: 0 }); ui(); } }
 
   // ---- pointeur ----
   const ray = new THREE.Raycaster(), m = new THREE.Vector2(); let down = null;
-  function pick(e) { m.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); ray.setFromCamera(m, W3.camera); const hit = ray.intersectObjects(cards.map(c => c.g), true).find(h => h.object.userData.card); if (!hit) return null; const c = hit.object.userData.card; return S.gallery ? (S.zoom != null && S.zoom !== c.id ? null : c) : G && G.hands[0].includes(c.id) ? c : null; }
+  function pick(e) { m.set(e.clientX / innerWidth * 2 - 1, 1 - e.clientY / innerHeight * 2); ray.setFromCamera(m, W3.camera); const hits = ray.intersectObjects(cards.map(c => c.g), true).filter(h => h.object.userData.card); let hit = hits[0]; if (!hit) return null; if (gb() && !G.hands[0].includes(hit.object.userData.card.id)) hit = hits.find(h => h.object.userData.card.id === Gben.top(G)) || hit; /* la base : la carte du dessus, même si une autre dépasse */ const c = hit.object.userData.card; return S.gallery ? (S.zoom != null && S.zoom !== c.id ? null : c) : G && (G.hands[0].includes(c.id) || (gb() && c.id === Gben.top(G))) ? c : null; }
   function setHover(c) { if (hover === c) return; hover = c; if (!S.shown) layout({ d: .16, arc: 0, delay: 0 }); $('c').style.cursor = c ? 'pointer' : 'grab'; status(); }
   let soundOn;
   // à la souris, toute la main grandit quand on la survole, et reste grande tant qu'on est dessus ou sur ses boutons
   function zoomHand(v) { v = !!v; if (!!S.big === v || S.gallery) return; S.big = v; if (!S.shown && G) layout({ d: .2, arc: 0, delay: 0 }); else dock(); }
-  function overHand(e, c) { if (!G || S.gallery) return false; if (!S.big) return !!c; const d = handDims(G.hands[0].length); return e.clientY > innerHeight - d.top - ($('act').hidden ? 24 : 84) && Math.abs(e.clientX - innerWidth / 2) < d.w / 2 + 30; }
+  function overHand(e, c) { if (!G || S.gallery) return false; if (c && !G.hands[0].includes(c.id)) return false; if (!S.big) return !!c; const d = handDims(G.hands[0].length); return e.clientY > innerHeight - d.top - ($('act').hidden ? 24 : 84) && Math.abs(e.clientX - innerWidth / 2) < d.w / 2 + 30; }
   function bind() {
     const el = $('c');
     el.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, yaw: cam.ty, p: cam.tp, moved: false }; try { el.setPointerCapture(e.pointerId); } catch (_) { } });
-    el.addEventListener('pointermove', e => { if (down) { const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.hypot(dx, dy) > 9) down.moved = true; if (down.moved && !S.gallery) { cam.ty = Math.max(-1.1, Math.min(1.1, down.yaw - dx * .005)); cam.tp = Math.max(-.28, Math.min(.75, down.p + dy * .004)); } } else if (e.pointerType === 'mouse' && S.ready && !S.reveal) { const c = pick(e); zoomHand(overHand(e, c)); setHover(c); } });
+    el.addEventListener('pointermove', e => { if (down) { const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.hypot(dx, dy) > 9) down.moved = true; if (down.moved && cam.tg) graveView(false); if (down.moved && !S.gallery) { cam.ty = Math.max(-1.1, Math.min(1.1, down.yaw - dx * .005)); cam.tp = Math.max(-.28, Math.min(.75, down.p + dy * .004)); } } else if (e.pointerType === 'mouse' && S.ready && !S.reveal) { const c = pick(e); zoomHand(overHand(e, c)); setHover(c); } });
     el.addEventListener('pointerup', e => { const d = down; down = null; if (!d || d.moved || S.shown || !S.ready) return; const c = pick(e); if (!c && window.Net && !S.gallery && W3.tv.hit(ray)) return Net.tapTv(); tap(c); if (e.pointerType !== 'mouse') hover = null; });
     el.addEventListener('pointercancel', () => down = null); el.addEventListener('pointerleave', e => { if (down) return; setHover(null); if (!(e.relatedTarget && $('dock').contains(e.relatedTarget))) zoomHand(false); }); document.documentElement.addEventListener('pointerleave', () => zoomHand(false));
     el.addEventListener('wheel', e => { e.preventDefault(); cam.z = Math.max(.72, Math.min(1.2, cam.z + e.deltaY * .0006)); }, { passive: false });
@@ -165,21 +217,24 @@
     const sound = soundOn = (v = true) => { const on = Music.toggle(v); $('snd').setAttribute('aria-pressed', on); $('snd').textContent = on ? 'Son' : 'Son coupé'; }; $('vol').value = Math.round(Music.volume * 100); $('vol').oninput = e => { Music.setVolume(e.target.value / 100); if (!$('vol').dataset.t) { $('vol').dataset.t = 1; sound(true); } };
     Music.watch(m => { $('song').children[0].textContent = m.title; $('song').children[1].textContent = m.state === 'load' ? 'Chargement…' : m.state === 'err' ? 'Illisible, suivante…' : m.artist; $('song').title = m.title + ', ' + m.artist; });
     const skip = d => { Music.skip(d); sound(true); }; $('next').onclick = () => skip(1); $('prev').onclick = () => skip(-1);
-    $('deal').onclick = () => { if (!S.ready || !S.started) return; S.net ? Net.leave() : deal(); }; $('again').onclick = () => S.net ? Net.lobby() : deal(); $('snd').onclick = () => sound(!Music.on);
+    $('deal').onclick = () => { if (!S.ready || !S.started) return; S.net ? Net.leave() : deal(); }; $('again').onclick = () => S.net ? Net.lobby() : deal(); $('snd').onclick = () => { sound(!Music.on); try { localStorage.setItem('kdoub-son', Music.on ? 1 : 0); } catch (_) { } };
     $('sort').onclick = () => { S.byRank = !S.byRank; if (G && !S.shown) { sortHand(); layout(); } ui(); };
     // mode de jeu : choisi ici en solo, par le créateur de la table en ligne
-    const mode = () => { const on = S.net && G ? !!G.skip : S.mode; $('mode').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', (b.value === '1') === on); b.disabled = S.net; }); $('mrule').textContent = on ? 'Ensuite, c’est au joueur après celui qui a dit tmens de relancer.' : 'Ensuite, c’est à celui qui a dit tmens de relancer.'; };
-    $('mode').onclick = e => { const b = e.target.closest('button'); if (!b || S.net) return; S.mode = b.value === '1'; if (G) G.skip = S.mode; try { localStorage.setItem('kdoub-mode', S.mode ? 1 : 0); } catch (_) { } mode(); }; mode();
-    $('play').onclick = () => { if (S.started || window.Net) { $('rules').hidden = true; return; } sound(true); deal(); }; $('help').onclick = () => { if (!S.ready) return; mode(); $('play').textContent = S.started ? 'Reprendre' : window.Net ? 'Fermer' : 'Jouer'; $('rules').classList.remove('bare'); $('rules').hidden = false; $('play').focus(); };
+    const mode = () => { const on = S.net && G ? !!G.skip : S.mode, jb = S.game === 'gben' && !S.net; $('mode').querySelectorAll('button').forEach(b => { b.setAttribute('aria-pressed', b.value === 'g' ? jb : !jb && (b.value === '1') === on); b.disabled = S.net && (b.value === 'g' || !!b.closest('#mode')); }); $('rk').hidden = jb; $('rg').hidden = !jb; $('rtitle').textContent = jb ? 'Jeben gere3' : 'Kdoub'; if (S.started && !S.net && (jb !== gb())) $('play').textContent = 'Nouvelle partie'; $('mrule').textContent = on ? 'Ensuite, c’est au joueur après celui qui a dit tmens de relancer.' : 'Ensuite, c’est à celui qui a dit tmens de relancer.'; };
+    $('mode').onclick = e => { const b = e.target.closest('button'); if (!b || S.net) return; S.game = b.value === 'g' ? 'gben' : 'kdoub'; try { localStorage.setItem('kdoub-jeu', S.game); } catch (_) { } if (b.value === 'g') return mode(); S.mode = b.value === '1'; if (G) G.skip = S.mode; try { localStorage.setItem('kdoub-mode', S.mode ? 1 : 0); } catch (_) { } mode(); }; mode();
+    $('play').onclick = () => { if (S.started && !S.net && (S.game === 'gben') !== gb()) return deal(); if (S.started || window.Net) { $('rules').hidden = true; return; } sound(true); deal(); }; $('help').onclick = () => { if (!S.ready) return; mode(); $('play').textContent = S.started ? 'Reprendre' : window.Net ? 'Fermer' : 'Jouer'; $('rules').classList.remove('bare'); $('rules').hidden = false; $('play').focus(); };
+    lens.setAttribute('viewBox', '0 0 24 24'); lens.innerHTML = '<circle cx="10" cy="10" r="6.5" fill="none" stroke="currentColor" stroke-width="2.6"/><path d="M15 15l6 6" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>'; graveView(false); $('gzoom').onclick = e => { e.stopPropagation(); graveView(!cam.tg); };
     $('all').onclick = () => { if (!S.ready || S.shown || !$('end').hidden) return; S.gallery = !S.gallery; S.big = false; S.zoom = null; hover = null; if (!S.gallery && !G) stack(); ui(); layout({ stagger: 1 }); if (!window.Net) $('rules').hidden = S.gallery || S.started; };
     const shift = d => { let r = rankNow(); do r = (r + d + 10) % 10; while (G.dead.includes(r)); S.want = r; ui(); }; $('less').onclick = () => shift(-1); $('more').onclick = () => shift(1);
     $('throw').onclick = () => { if (!mine() || !S.sel.length) return; const ids = S.sel.slice(), rank = rankNow(); if (!S.net) return cast(0, ids, rank); S.wait = true; ui(); Net.send({ t: 'cast', ids, rank }); }; $('tmens').onclick = () => { if (!mine() || !G.last) return; if (!S.net) return accuse(0); S.wait = true; ui(); Net.send({ t: 'accuse' }); };
-    $('ges0').onclick = () => myGesture(0); $('ges1').onclick = () => myGesture(1); setInterval(restUI, 500); restUI();
-    addEventListener('keydown', e => { if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target.matches && e.target.matches('input:not([type=range]),textarea'))) { const q = e.key.toLowerCase(); if (q === 'm') myGesture(0); if (q === 'c') myGesture(1); } if (e.key === 'Escape' && S.gallery) { if (S.zoom != null) { S.zoom = null; layout(); status(); } else $('all').click(); } });
+    $('pioche').onclick = () => { if (gb() && mine()) gDraw(0); }; $('couleur').onclick = e => { const b = e.target.closest('button'); if (b && gb() && mine() && S.pend != null) gPlay(0, S.pend, +b.value); };
+    $('ges0').onclick = () => myGesture(0); $('ges1').onclick = () => myGesture(1); setInterval(() => { restUI(); if (S.dl && gb()) ui(); }, 500); restUI();
+    addEventListener('keydown', e => { if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target.matches && e.target.matches('input:not([type=range]),textarea'))) { const q = e.key.toLowerCase(); if (q === 'm') myGesture(0); if (q === 'c') myGesture(1); } if (e.key === 'Escape' && cam.tg) return graveView(false); if (e.key === 'Escape' && S.gallery) { if (S.zoom != null) { S.zoom = null; layout(); status(); } else $('all').click(); } });
     addEventListener('resize', resize);
   }
   function tap(c) {
     if (S.gallery) { S.zoom = S.zoom != null ? null : c ? c.id : null; layout(); return status(); }
+    if (gb()) { if (c && c.id === Gben.top(G)) { S.bz = !S.bz; return layout({ d: .2 }); } if (S.bz) { S.bz = false; layout({ d: .2 }); } if (!c || !G.hands[0].includes(c.id)) return; if (!mine()) { S.msg = 'Attendez votre tour'; return ui(); } if (!Gben.ok(G, c.id)) { S.msg = 'Cette carte ne passe pas'; return ui(); } if (Gben.val(c.id) === 6) { S.pend = S.pend === c.id ? null : c.id; S.msg = S.pend == null ? 'À vous' : 'Quelle famille ?'; layout({ d: .16 }); return ui(); } return gPlay(0, c.id); }
     if (!c) return; const i = S.sel.indexOf(c.id); if (i >= 0) S.sel.splice(i, 1); else if (S.sel.length < Rules.MAX) S.sel.push(c.id); else { S.msg = '5 cartes maximum'; }
     Music.flick(); layout({ d: .16 }); ui();
   }
@@ -206,7 +261,7 @@
     queue.push(m);
   }
   function pump() { if (!queue.length || !S.ready || S.busy || S.hold || !G) return; const m = queue.shift(), k = rel(m.k);
-    if (m.t === 'cast') cast(k, k ? G.hands[k].slice(-m.n) : m.ids, m.rank); else if (m.t === 'accuse') { m.ids.forEach((id, i) => swap(G.last.ids[i], id)); S.after = m.hand; S.bury = m.bury; accuse(k); } else if (m.t === 'over') { Rules.confirm(G); G.over = k; finish(); } }
+    if (m.t === 'cast') cast(k, k ? G.hands[k].slice(-m.n) : m.ids, m.rank, m.meme); else if (m.t === 'accuse') { m.ids.forEach((id, i) => swap(G.last.ids[i], id)); S.after = m.hand; S.bury = m.bury; S.meme = m.meme; accuse(k); } else if (m.t === 'over') { Rules.confirm(G); G.over = k; finish(); } }
   function quitNet() { run++; queue.length = 0; G = null; Object.assign(S, { char: 0, net: false, started: false, busy: true, wait: false, hold: false, sel: [], say: {}, msg: '', shown: null, reveal: null, gallery: false }); $('end').hidden = true; $('n').hidden = false; $('deal').textContent = 'Nouvelle partie'; S.n = 4; seats = W3.setPlayers(4); tickTimer(); stack(); ui(); }
 
   // ---- boucle ----
@@ -214,7 +269,7 @@
   function step(dt) {
     for (const c of cards) { const w = c.tw; if (!w) continue; const was = w.t; w.t += dt; if (w.t < 0) continue; if (was <= 0 && w.snd) { w.snd(); w.snd = null; } const x = Math.min(1, w.t / w.d), k = ease(x); c.g.position.lerpVectors(w.p0, w.p1, k); c.g.position.y += Math.sin(x * Math.PI) * w.arc; c.g.quaternion.slerpQuaternions(w.q0, w.q1, k); c.g.scale.setScalar(w.s0 + (w.s1 - w.s0) * k); if (x > .5 && c.hide >= 0) mask(c, c.hide, true); if (x === 1) c.tw = null; c.off = null; }
     if (G && !S.gallery) for (let k = 1; k < seats.length; k++) { const o = W3.offset(seats[k].body); for (const id of G.hands[k] || []) { const c = cards[id]; if (c.off) c.g.position.sub(c.off); c.off = o; if (o) c.g.position.add(o); } }
-    const f = still ? 1 : 1 - Math.exp(-dt * 9); cam.yaw += (cam.ty - cam.yaw) * f; cam.pitch += (cam.tp - cam.pitch) * f; aim(); if (!still) W3.tick(clock, Music.levels()); placeTags();
+    const f = still ? 1 : 1 - Math.exp(-dt * 9); cam.yaw += (cam.ty - cam.yaw) * f; cam.pitch += (cam.tp - cam.pitch) * f; cam.g += (cam.tg - cam.g) * (still ? 1 : 1 - Math.exp(-dt * 5)); aim(); loupe(); if (!still) W3.tick(clock, Music.levels()); placeTags();
   }
   function frame(now) { requestAnimationFrame(frame); if (window.__stop) return; const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; clock += dt; step(dt); draw(); }
   // la vidéo de la table est une vraie page placée derrière l'image 3D, vue par l'écran percé de la télé
@@ -229,7 +284,7 @@
     seats = W3.setPlayers(S.n); W3.tick(0); bind(); resize(); S.ready = true; $('load').hidden = true; last = performance.now();
     if (saved && saved.G && saved.G.out && saved.G.over == null) { G = saved.G; Object.assign(S, { started: true, busy: false, byRank: saved.byRank }); Object.entries(G.claims).forEach(([k, n]) => S.say[k] = { t: claim(n, G.rank) }); layout({ d: .01 }); turn(); } else { stack(); $('rules').hidden = !!window.Net; }
     if (window.Net) { const pics = W3.names.map((_, i) => W3.portrait(renderer, i)); resize(); setInterval(pump, 80); Net.init({ event: netEvent, quit: quitNet, solo() { S.net = false; deal(); }, sound: () => soundOn(), pics, names: W3.names, playing: () => S.net && S.started && G && G.over == null }); }
-    ui(); requestAnimationFrame(frame); window.__game = { S, cards, burials, ui, labels, finish, W3, seats: () => seats, get G() { return G; }, step, render: draw, info: () => renderer.info.render };
+    ui(); requestAnimationFrame(frame); window.__game = { S, cards, tapId: id => tap(cards[id]), get hover() { return hover; }, burials, ui, labels, finish, W3, seats: () => seats, get G() { return G; }, step, render: draw, info: () => renderer.info.render };
   }
   const hot = window.claude && window.claude.hot;
   if (hot && hot.snapshot) hot.snapshot(() => ({ n: S.n, G: S.started ? G : null, byRank: S.byRank }));

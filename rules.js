@@ -21,6 +21,14 @@ const Rules = (() => {
     const lie = lied(g), t = g.last.k, loser = lie ? t : k; g.hands[loser].push(...g.pile); if (!lie && !g.hands[t].length) leave(g, t);
     Object.assign(g, { pile: [], last: null, rank: null, claims: {}, total: 0, big: false, loud: false, turn: g.skip ? after(g, k) : k }); return { lie, loser };
   }
+  // sons de memes : un quart des fois (40 % pour une base de 15 cartes), jamais deux à moins de 45 s, sans répéter les derniers
+  // cast : jet de 3 cartes ou plus avec mensonge ; tmens : menteur de 3 cartes ou plus démasqué ; pile : on ramasse 10 cartes ou plus
+  function meme(st, list, now, kind, n) {
+    const p = kind === 'pile' ? (n >= 15 ? .4 : n >= 10 ? .25 : 0) : n >= 3 ? .25 : 0;
+    if (!p || !list.length || now - (st.at || -1e12) < 45000 || rnd() > p) return;
+    const seen = st.seen || (st.seen = []), pool = list.filter(f => !seen.includes(f)), f = pickOne(pool.length ? pool : list);
+    seen.push(f); while (seen.length > Math.min(list.length - 1, 3)) seen.shift(); st.at = now; return f;
+  }
   // cimetière : les 4 cartes d'une même valeur dans une main sont mortes
   const full = (g, k) => Array.from({ length: 10 }, (_, r) => r).filter(r => g.hands[k].filter(id => val(id) === r).length === 4);
   function bury(g, k, r) { g.hands[k] = g.hands[k].filter(id => val(id) !== r); g.dead.push(r); if (!g.hands[k].length) { leave(g, k); if (g.turn === k) g.turn = after(g, k); } }
@@ -38,6 +46,6 @@ const Rules = (() => {
     let ids; if (real.length) { ids = real.slice(0, rnd() < .85 ? 4 : 1); if (ids.length < 3 && junk.length && rnd() < .25) ids.push(junk[0]); } else { const r = rnd(); ids = junk.slice(0, r < .6 ? 1 : r < .9 ? 2 : 3); }
     return { ids, rank };
   }
-  return { MAX, val, fresh, play, settle, confirm, alive, full, bury, lied, doubt, choose };
+  return { meme, MAX, val, fresh, play, settle, confirm, alive, full, bury, lied, doubt, choose };
 })();
 if (typeof module !== 'undefined') module.exports = Rules;
