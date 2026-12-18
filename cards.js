@@ -5,7 +5,7 @@ const Cards = (() => {
   const R = '#d9342b', B = '#1f74b5', Y = '#f2cf3b', G = '#1f8a6b', K = '#17171c', N = '#16385c', F = '#fbeadb', O = '#8f1f1c';
   const SUITS = ['Bâtons', 'Épées', 'Ors', 'Coupes'], RANKS = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
   const SHORT = { 1: 'As', 10: 'Valet', 11: 'Cavalier', 12: 'Roi' };
-  const name = (s, r) => `${SHORT[r] ? SHORT[r] + ' (' + r + ')' : r} ${s === 1 ? "d'épées" : s === 2 ? "d'ors" : s === 0 ? 'de bâtons' : 'de coupes'}`;
+  const name = (s, r) => `${r} ${['zerwata', 'syouf', 'floss', 'jbaben'][s]}`; // noms de la table
   let c;
 
   const at = (x, y, a, s, fn) => { c.save(); c.translate(x, y); c.rotate(a * Math.PI / 180); if (Array.isArray(s)) c.scale(s[0], s[1]); else c.scale(s, s); fn(); c.restore(); };

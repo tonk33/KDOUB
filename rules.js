@@ -21,11 +21,11 @@ const Rules = (() => {
     const lie = lied(g), t = g.last.k, loser = lie ? t : k; g.hands[loser].push(...g.pile); if (!lie && !g.hands[t].length) leave(g, t);
     Object.assign(g, { pile: [], last: null, rank: null, claims: {}, total: 0, big: false, loud: false, turn: g.skip ? after(g, k) : k }); return { lie, loser };
   }
-  // sons de memes : un quart des fois (40 % pour une base de 15 cartes), jamais deux à moins de 45 s, sans répéter les derniers
+  // sons de memes : un quart des fois (40 % pour une base de 15 cartes), jamais deux à moins de 90 s, sans répéter les derniers
   // cast : jet de 3 cartes ou plus avec mensonge ; tmens : menteur de 3 cartes ou plus démasqué ; pile : on ramasse 10 cartes ou plus
   function meme(st, list, now, kind, n) {
     const p = kind === 'pile' ? (n >= 15 ? .4 : n >= 10 ? .25 : 0) : n >= 3 ? .25 : 0;
-    if (!p || !list.length || now - (st.at || -1e12) < 45000 || rnd() > p) return;
+    if (!p || !list.length || now - (st.at || -1e12) < 90000 || rnd() > p) return;
     const seen = st.seen || (st.seen = []), pool = list.filter(f => !seen.includes(f)), f = pickOne(pool.length ? pool : list);
     seen.push(f); while (seen.length > Math.min(list.length - 1, 3)) seen.shift(); st.at = now; return f;
   }

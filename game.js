@@ -4,7 +4,7 @@
   const CW = .64, CH = CW * 368 / 200;
   // ---- état : G = partie (règles dans rules.js), S = affichage ----
   const NAMES = [['as', 'as'], ['deux', 'deux'], ['trois', 'trois'], ['quatre', 'quatre'], ['cinq', 'cinq'], ['six', 'six'], ['sept', 'sept'], ['valet', 'valets'], ['cavalier', 'cavaliers'], ['roi', 'rois']];
-  const claim = (n, r) => `${n} ${NAMES[r][n > 1 ? 1 : 0]}`;
+  const NUM = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12], claim = (n, r) => `${n} × ${NUM[r]}`; // les cartes se disent par leur chiffre
   const S = { n: 4, byRank: true, gallery: false, zoom: null, ready: false, busy: true, started: false, sel: [], want: null, reveal: null, say: {}, msg: '', first: 0, net: false, wait: false, hold: false, me: 0, skip: false, game: (() => { try { return localStorage.getItem('kdoub-jeu') === 'gben' ? 'gben' : 'kdoub'; } catch (_) { return 'kdoub'; } })(), pend: null, tok: 0, dl: 0, mode: (() => { try { return localStorage.getItem('kdoub-mode') === '1'; } catch (_) { return false; } })() };
   const esc = t => String(t).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
   let G = null, renderer, W3, seats = [], cards = [], hover = null, run = 0, clock = 0, last = 0;
@@ -94,7 +94,7 @@
   // les 4 cartes d'une valeur quittent la main, l'une après l'autre, pour le cimetière
   function burials(list, done) {
     if (!list || !list.length || G.over != null) { S.busy = false; return done(); } S.busy = true; const [k, r] = list[0];
-    if (S.net) own(k, [r, r + 10, r + 20, r + 30]); Rules.bury(G, k, r); S.sel = []; S.say = { [k]: { t: `4 ${NAMES[r][1]} à ME9BARA`, dead: 1 } }; S.talk = k; S.msg = `${poss(k, 'met', 'mettez')} les 4 ${NAMES[r][1]} à ME9BARA`; Music.hit(); layout(); ui();
+    if (S.net) own(k, [r, r + 10, r + 20, r + 30]); Rules.bury(G, k, r); S.sel = []; S.say = { [k]: { t: `4 × ${NUM[r]} à ME9BARA`, dead: 1 } }; S.talk = k; S.msg = `${poss(k, 'met', 'mettez')} les 4 « ${NUM[r]} » à ME9BARA`; Music.hit(); layout(); ui();
     after(1700, () => { S.say = {}; S.talk = null; burials(list.slice(1), done); });
   }
   const own = (k, ids) => { const H = G.hands[k], miss = ids.filter(id => !H.includes(id)), spare = H.filter(id => !ids.includes(id)); miss.forEach((id, i) => spare[i] != null && swap(spare[i], id)); };
@@ -130,9 +130,9 @@
   }
   // ---- Jeben gere3 (solo) ----
   const gWord = id => Gben.name(id);
-  function gDeal() {
-    run++; if (S.n !== 4) { S.n = 4; seats = W3.setPlayers(4); } Object.assign(S, { gallery: false, zoom: null, sel: [], want: null, reveal: null, say: {}, busy: true, started: true, pend: null, msg: 'Distribution…' }); hover = null; S.wait = S.hold = false; $('end').hidden = true; $('rules').hidden = true;
-    const deck = stack(), first = Math.floor(Math.random() * 4); G = Gben.fresh(deck.slice().reverse(), first); const count = S.shown = Array(4).fill(0); ui();
+  function gDeal(given) {
+    run++; if (!given && S.n !== 4) { S.n = 4; seats = W3.setPlayers(4); } Object.assign(S, { gallery: false, zoom: null, sel: [], want: null, reveal: null, say: {}, busy: true, started: true, pend: null, msg: 'Distribution…' }); hover = null; S.wait = S.hold = false; $('end').hidden = true; $('rules').hidden = true;
+    const deck = stack(), first = given ? given.first : Math.floor(Math.random() * 4); G = given ? given.G : Gben.fresh(deck.slice().reverse(), first); if (given) stack([...G.deck, ...G.hands.flat(), ...G.pile]); const count = S.shown = Array(4).fill(0); ui();
     // le paquet est posé au centre : on le déplace sur la pioche, puis 5 cartes chacun et une sur la base
     const plan = []; G.hands.forEach((h, k) => h.forEach((id, j) => plan.push({ id, k, j }))); plan.sort((a, b) => a.j - b.j || (a.k - first + 3) % 4 - (b.k - first + 3) % 4);
     G.deck.forEach((id, i) => go(cards[id], { ...deckSlot(i), delay: 0, d: .5 })); plan.forEach(({ id, k, j }, i) => { mask(cards[id], k ? k * 2 + j : -1, true); go(cards[id], { ...(k ? seatSlot(k, j, 5) : handSlot(j, 5)), delay: still ? 0 : .6 + i * .09, d: .4, arc: k ? .7 : 0, snd: () => { count[k]++; labels(); Music.flick(); } }); });
@@ -145,22 +145,27 @@
     if (!k) {
       S.msg = G.debt ? `${G.debt} cartes pour vous` : G.skip ? 'On vous fait passer votre tour' : Gben.legal(G, 0).length ? 'À vous' : 'Rien à jouer : piochez une carte';
       // après un 2 ou un as : quelques secondes pour répondre, sinon on subit
-      if (attack) { S.dl = Date.now() + 4000; after(4000, () => S.tok === tok && mine() && gDraw(0)); }
+      if (attack) { S.dl = Date.now() + 4000; if (!S.net) after(4000, () => S.tok === tok && mine() && gDraw(0)); }
       layout({ d: .2 }); return ui();
     }
-    ui(); after(attack ? 1500 + Math.random() * 1500 : 1100 + Math.random() * 1100, () => { const c = Gben.choose(G, k); c ? gPlay(k, c.id, c.fam) : gDraw(k); });
+    ui(); if (S.net) return; after(attack ? 1500 + Math.random() * 1500 : 1100 + Math.random() * 1100, () => { const c = Gben.choose(G, k); c ? gPlay(k, c.id, c.fam) : gDraw(k); });
   }
   function gPlay(k, id, choice) {
-    if (S.busy && k) return; S.tok++; S.dl = 0; const was = G.out.length, ev = Gben.play(G, k, id, choice), v = Gben.val(id); S.pend = null; hover = null;
+    if (S.busy && k) return; S.tok++; S.dl = 0; S.wait = false; S.hold = true; const was = G.out.length, ev = Gben.play(G, k, id, choice), v = Gben.val(id); S.pend = null; hover = null;
     let t = gWord(id); if (v === 6) t += ` → ${Gben.FAM[G.fam]}`; S.say = { [k]: { t, hot: v === 0 || v === 1 } }; S.talk = k;
     S.msg = `${poss(k, 'joue', 'jouez')} ${gWord(id)}` + (v === 6 ? ` : on joue ${Gben.FAM[G.fam]}` : ev.skip != null ? ` : ${ev.skip ? who(ev.skip) + ' doit passer son tour' : 'vous devez passer votre tour'}` : ev.debt ? ` : ${ev.debt} cartes pour ${G.turn ? who(G.turn) : 'vous'}` : '');
     if (ev.mixed) S.msg += '. La base est remélangée dans la pioche'; Music.flick(); if (v === 0 || v === 1) Music.hit(); botGesture(k, .05);
     if (G.out.length > was) left(was); sortHand(); layout(); ui(); if (G.over != null) return after(900, finish); after(k ? 700 : 600, gTurn);
   }
-  function gDraw(k) {
-    S.tok++; S.dl = 0; const mixed = G.mixed, got = Gben.draw(G, k); S.say = { [k]: { t: got.length ? `Pioche ${got.length}` : 'Passe' } }; S.talk = k; S.msg = `${poss(k, got.length > 1 ? `pioche ${got.length} cartes` : got.length ? 'pioche' : 'passe', got.length > 1 ? `piochez ${got.length} cartes` : got.length ? 'piochez' : 'passez')}`;
+  function gDraw(k, real) {
+    S.tok++; S.dl = 0; S.wait = false; S.hold = true; const mixed = G.mixed, got = Gben.draw(G, k); if (real) got.forEach((id, i) => { if (real[i] != null) { swap(id, real[i]); got[i] = real[i]; } }); S.say = { [k]: { t: got.length ? `Pioche ${got.length}` : 'Passe' } }; S.talk = k; S.msg = `${poss(k, got.length > 1 ? `pioche ${got.length} cartes` : got.length ? 'pioche' : 'passe', got.length > 1 ? `piochez ${got.length} cartes` : got.length ? 'piochez' : 'passez')}`;
     if (!k && got.length) S.msg += ' : ' + got.map(gWord).join(', '); if (G.mixed !== mixed) S.msg += '. La base est remélangée dans la pioche'; Music.flick(); sortHand(); layout({ arc: .3, d: .45 }); ui(); after(k ? 800 : 1000, gTurn);
   }
+  // en solo on joue tout de suite ; en ligne on demande au serveur, qui renvoie le coup à toute la table
+  function gAct(id, fam) { if (!S.net) return id == null ? gDraw(0) : gPlay(0, id, fam); S.wait = true; S.dl = 0; ui(); Net.send(id == null ? { t: 'gdraw' } : { t: 'gplay', id, fam }); }
+  function gNetGame(m, fresh) { // mains des autres et pioche : des cartes quelconques, échangées quand la vraie carte apparaît
+    const counts = Array(4).fill(0); m.counts.forEach((c, k) => counts[rel(k)] = c); const pile = fresh ? [m.top] : m.pile, rest = shuffle(cards.map(c => c.id).filter(id => !m.hand.includes(id) && !pile.includes(id)));
+    const hands = counts.map((c, k) => k ? rest.splice(0, c) : m.hand.slice()); const g = { kind: 'gben', n: 4, hands, deck: rest, pile: pile.slice(), fam: fresh ? Gben.fam(m.top) : m.fam, turn: rel(fresh ? m.first : m.turn), debt: m.debt || 0, skip: !!m.skip, out: (m.out || []).map(rel), over: null, dead: [] }; return g; }
   function left(from) { G.out.slice(from).forEach(k => { S.say[k] = { t: 'Sorti !', vrai: 1 }; S.msg = `${poss(k, 'est sorti', 'êtes sorti')}`; }); labels(); }
   function finish() {
     run++; S.busy = true; S.first = G.over; S.msg = ''; S.say = {}; ui(); layout(); $('win').textContent = G.over ? `${who(G.over)} a perdu` : 'Vous avez perdu';
@@ -227,14 +232,14 @@
     $('all').onclick = () => { if (!S.ready || S.shown || !$('end').hidden) return; S.gallery = !S.gallery; S.big = false; S.zoom = null; hover = null; if (!S.gallery && !G) stack(); ui(); layout({ stagger: 1 }); if (!window.Net) $('rules').hidden = S.gallery || S.started; };
     const shift = d => { let r = rankNow(); do r = (r + d + 10) % 10; while (G.dead.includes(r)); S.want = r; ui(); }; $('less').onclick = () => shift(-1); $('more').onclick = () => shift(1);
     $('throw').onclick = () => { if (!mine() || !S.sel.length) return; const ids = S.sel.slice(), rank = rankNow(); if (!S.net) return cast(0, ids, rank); S.wait = true; ui(); Net.send({ t: 'cast', ids, rank }); }; $('tmens').onclick = () => { if (!mine() || !G.last) return; if (!S.net) return accuse(0); S.wait = true; ui(); Net.send({ t: 'accuse' }); };
-    $('pioche').onclick = () => { if (gb() && mine()) gDraw(0); }; $('couleur').onclick = e => { const b = e.target.closest('button'); if (b && gb() && mine() && S.pend != null) gPlay(0, S.pend, +b.value); };
+    $('pioche').onclick = () => { if (gb() && mine()) gAct(); }; $('couleur').onclick = e => { const b = e.target.closest('button'); if (b && gb() && mine() && S.pend != null) gAct(S.pend, +b.value); };
     $('ges0').onclick = () => myGesture(0); $('ges1').onclick = () => myGesture(1); setInterval(() => { restUI(); if (S.dl && gb()) ui(); }, 500); restUI();
     addEventListener('keydown', e => { if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target.matches && e.target.matches('input:not([type=range]),textarea'))) { const q = e.key.toLowerCase(); if (q === 'm') myGesture(0); if (q === 'c') myGesture(1); } if (e.key === 'Escape' && cam.tg) return graveView(false); if (e.key === 'Escape' && S.gallery) { if (S.zoom != null) { S.zoom = null; layout(); status(); } else $('all').click(); } });
     addEventListener('resize', resize);
   }
   function tap(c) {
     if (S.gallery) { S.zoom = S.zoom != null ? null : c ? c.id : null; layout(); return status(); }
-    if (gb()) { if (c && c.id === Gben.top(G)) { S.bz = !S.bz; return layout({ d: .2 }); } if (S.bz) { S.bz = false; layout({ d: .2 }); } if (!c || !G.hands[0].includes(c.id)) return; if (!mine()) { S.msg = 'Attendez votre tour'; return ui(); } if (!Gben.ok(G, c.id)) { S.msg = 'Cette carte ne passe pas'; return ui(); } if (Gben.val(c.id) === 6) { S.pend = S.pend === c.id ? null : c.id; S.msg = S.pend == null ? 'À vous' : 'Quelle famille ?'; layout({ d: .16 }); return ui(); } return gPlay(0, c.id); }
+    if (gb()) { if (c && c.id === Gben.top(G)) { S.bz = !S.bz; return layout({ d: .2 }); } if (S.bz) { S.bz = false; layout({ d: .2 }); } if (!c || !G.hands[0].includes(c.id)) return; if (!mine()) { S.msg = 'Attendez votre tour'; return ui(); } if (!Gben.ok(G, c.id)) { S.msg = 'Cette carte ne passe pas'; return ui(); } if (Gben.val(c.id) === 6) { S.pend = S.pend === c.id ? null : c.id; S.msg = S.pend == null ? 'À vous' : 'Quelle famille ?'; layout({ d: .16 }); return ui(); } return gAct(c.id); }
     if (!c) return; const i = S.sel.indexOf(c.id); if (i >= 0) S.sel.splice(i, 1); else if (S.sel.length < Rules.MAX) S.sel.push(c.id); else { S.msg = '5 cartes maximum'; }
     Music.flick(); layout({ d: .16 }); ui();
   }
@@ -244,7 +249,7 @@
   const queue = [], rel = k => (k - S.me + S.n) % S.n;
   function swap(a, b) {
     if (a === b) return; const A = cards[a], B = cards[b], t = o => ({ p: o.g.position.clone(), q: o.g.quaternion.clone(), s: o.g.scale.x, parent: o.g.parent, tw: o.tw, key: o.key, hide: o.hide }), x = t(A), y = t(B), put = (o, v) => { v.parent.add(o.g); o.g.position.copy(v.p); o.g.quaternion.copy(v.q); o.g.scale.setScalar(v.s); o.tw = v.tw; o.key = v.key; mask(o, v.hide, true); }; put(A, y); put(B, x);
-    for (const l of [...G.hands, G.pile, G.last ? G.last.ids : [], S.reveal || []]) l.forEach((v, i) => { if (v === a) l[i] = b; else if (v === b) l[i] = a; });
+    for (const l of [...G.hands, G.pile, G.deck || [], G.last ? G.last.ids : [], S.reveal || []]) l.forEach((v, i) => { if (v === a) l[i] = b; else if (v === b) l[i] = a; });
   }
   function fixHand(real) { if (!real) return; const want = real.filter(id => !G.hands[0].includes(id)), bad = G.hands[0].filter(id => !real.includes(id)); want.forEach((id, i) => bad[i] != null && swap(bad[i], id)); }
   function seatNet(m) { S.n = m.n; S.me = m.me; S.char = m.seats[m.me].char; S.kit = m.seats[m.me].kit; seats = W3.setPlayers(m.n, Array.from({ length: m.n - 1 }, (_, i) => { const s = m.seats[(m.me + 1 + i) % m.n]; return { name: s.off ? s.name + ' (absent)' : s.name, char: s.char, kit: s.kit }; })); $('n').hidden = true; $('deal').textContent = 'Quitter'; }
@@ -253,6 +258,8 @@
     if (m.t === 'seats') { if (S.net && S.started && m.n === S.n) { seatNet(m); labels(); } return; }
     if (m.t === 'geste') { if (S.net && S.started && rel(m.k)) gesture(rel(m.k), m.g, true); return; }
     if (m.t === 'nope') { S.wait = false; return ui(); }
+    if (m.t === 'gstart') { queue.length = 0; S.net = true; seatNet(m); return gDeal({ G: gNetGame(m, true), first: rel(m.first) }); }
+    if (m.t === 'gstate') { queue.length = 0; run++; S.net = true; seatNet(m); G = gNetGame(m, false); Object.assign(S, { gallery: false, zoom: null, sel: [], want: null, reveal: null, say: {}, busy: false, started: true, shown: null, wait: false, hold: false, pend: null }); $('end').hidden = true; stack([...G.deck, ...G.hands.flat(), ...G.pile]); sortHand(); cards.forEach(c => c.key = null); layout({ d: .01 }); return gTurn(); }
     if (m.t === 'start') { queue.length = 0; S.net = true; S.skip = m.skip; seatNet(m); S.first = rel(m.first); const counts = Array(m.n).fill(0); m.counts.forEach((c, k) => counts[rel(k)] = c); const hands = unknown(counts, m.hand), it = hands.map(h => h.slice()), order = []; for (let k = 1; order.length < 40; k = (k + 1) % m.n) if (it[k].length) order.push(it[k].shift()); return deal({ hands, order, bury: m.bury.map(([k, r]) => [rel(k), r]) }); }
     if (m.t === 'state') { // retour dans une partie en cours
       queue.length = 0; run++; S.net = true; seatNet(m); const counts = Array(m.n).fill(0); m.counts.forEach((c, k) => counts[rel(k)] = c); const hands = unknown([...counts, m.pile], m.hand, m.dead), pile = hands.pop();
@@ -261,6 +268,7 @@
     queue.push(m);
   }
   function pump() { if (!queue.length || !S.ready || S.busy || S.hold || !G) return; const m = queue.shift(), k = rel(m.k);
+    if (gb() && m.t === 'gplay') { if (k) own(k, [m.id]); return gPlay(k, m.id, m.fam); } if (gb() && m.t === 'gdraw') return gDraw(k, k ? null : m.ids); if (gb() && m.t === 'over') { G.over = k; return finish(); }
     if (m.t === 'cast') cast(k, k ? G.hands[k].slice(-m.n) : m.ids, m.rank, m.meme); else if (m.t === 'accuse') { m.ids.forEach((id, i) => swap(G.last.ids[i], id)); S.after = m.hand; S.bury = m.bury; S.meme = m.meme; accuse(k); } else if (m.t === 'over') { Rules.confirm(G); G.over = k; finish(); } }
   function quitNet() { run++; queue.length = 0; G = null; Object.assign(S, { char: 0, net: false, started: false, busy: true, wait: false, hold: false, sel: [], say: {}, msg: '', shown: null, reveal: null, gallery: false }); $('end').hidden = true; $('n').hidden = false; $('deal').textContent = 'Nouvelle partie'; S.n = 4; seats = W3.setPlayers(4); tickTimer(); stack(); ui(); }
 

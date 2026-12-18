@@ -4,7 +4,7 @@ const http = require('http'), fs = require('fs'), path = require('path'), crypto
 const { WebSocketServer } = require('ws');
 // si le dossier « public » a été déposé à plat sur GitHub, le jeu marche quand même
 const PUB = fs.existsSync(path.join(__dirname, 'public', 'rules.js')) ? path.join(__dirname, 'public') : __dirname;
-const Rules = require(path.join(PUB, 'rules.js'));
+const Rules = require(path.join(PUB, 'rules.js')), Gben = require(path.join(PUB, 'gben.js'));
 
 const PORT = process.env.PORT || 3000, FAST = +process.env.KDOUB_FAST || 1; // FAST : tests seulement
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mp3': 'audio/mpeg' };
@@ -34,7 +34,8 @@ function openTables() {
     .map(r => ({ code: r.code, names: humans(r).filter(s => s.ws).map(s => s.name), playing: r.phase === 'play' }));
 }
 
-function lobby(room) { each(room, (s, k) => ({ t: 'lobby', code: room.code, n: room.n, skip: !!room.skip, me: k, host: room.host === s.token, seats: seatsOf(room), playing: room.phase === 'play' })); }
+const gbOn = room => room.game === 'gben' && humans(room).length <= 4;
+function lobby(room) { each(room, (s, k) => ({ t: 'lobby', code: room.code, n: gbOn(room) ? 4 : room.n, skip: !!room.skip, game: gbOn(room) ? 'gben' : 'kdoub', me: k, host: room.host === s.token, seats: seatsOf(room), playing: room.phase === 'play' })); }
 function seatsChanged(room) { if (room.phase === 'play') each(room, (s, k) => ({ t: 'seats', n: room.g.n, me: k, seats: seatsOf(room) })); else lobby(room); }
 function newHost(room) { const h = humans(room), was = room.host, own = h.find(s => s.token === room.owner && s.ws); if (own) room.host = own.token; else if (!h.some(s => s.token === room.host && s.ws)) { const s = h.find(s => s.ws); if (s) room.host = s.token; } if (was !== room.host && room.yt) each(room, s => ytMsg(room, s)); } // le créateur garde la main dès qu'il est là
 
@@ -42,12 +43,13 @@ function start(room) {
   room.seats = humans(room).filter(s => s.ws); while (room.seats.length < room.n) { const c = freeChar({ seats: room.seats.map(s => ({ ...s, bot: false })) }, -1); room.seats.push({ bot: true, char: c, name: BOTS[c] }); }
   const kits = [0, 1, 2, 3, 4, 5, 6]; for (let i = 6; i > 0; i--) { const j = crypto.randomInt(i + 1); [kits[i], kits[j]] = [kits[j], kits[i]]; } room.seats.forEach((s, i) => s.kit = kits[i]); // un maillot au hasard chacun, tous différents
   const deck = Array.from({ length: 40 }, (_, i) => i); for (let i = 39; i > 0; i--) { const j = crypto.randomInt(i + 1); [deck[i], deck[j]] = [deck[j], deck[i]]; }
+  if (gbOn(room)) return gStart(room);
   const n = room.n, first = room.next != null ? room.seats.findIndex(s => s.token === room.next) : -1, f = first >= 0 ? first : crypto.randomInt(n), hands = Array.from({ length: n }, () => []); deck.forEach((c, i) => hands[(f + i) % n].push(c));
   room.g = Rules.fresh(n, hands, f, room.skip); room.phase = 'play'; room.until = Date.now() + 4300 / FAST;
   const pre = room.g.hands.map(h => h.slice()), bury = pre.flatMap((h, k) => Rules.full(room.g, k).map(r => [k, r])); bury.forEach(([k, r]) => Rules.bury(room.g, k, r)); if (bury.length) room.until += (900 + bury.length * 1750) / FAST;
   each(room, (s, k) => ({ t: 'start', n, skip: room.g.skip, me: k, first: f, hand: pre[k], counts: pre.map(h => h.length), bury, seats: seatsOf(room) })); next(room);
 }
-function state(room, k) { const g = room.g; put(room.seats[k].ws, { t: 'state', n: g.n, skip: g.skip, me: k, seats: seatsOf(room), hand: g.hands[k], counts: g.hands.map(h => h.length), pile: g.pile.length, last: g.last && { k: g.last.k, n: g.last.ids.length }, rank: g.rank, turn: g.turn, big: g.big, claims: g.claims, out: g.out, dead: g.dead }); }
+function state(room, k) { const g = room.g; if (g.kind === 'gben') return put(room.seats[k].ws, { t: 'gstate', n: g.n, me: k, seats: seatsOf(room), hand: g.hands[k], counts: g.hands.map(h => h.length), pile: g.pile, deck: g.deck.length, turn: g.turn, fam: g.fam, debt: g.debt, skip: g.skip, out: g.out }); put(room.seats[k].ws, { t: 'state', n: g.n, skip: g.skip, me: k, seats: seatsOf(room), hand: g.hands[k], counts: g.hands.map(h => h.length), pile: g.pile.length, last: g.last && { k: g.last.k, n: g.last.ids.length }, rank: g.rank, turn: g.turn, big: g.big, claims: g.claims, out: g.out, dead: g.dead }); }
 
 // musique de la table (liens YouTube) : le serveur tient la liste et l'heure, chaque page lit la vidéo au même endroit
 const ytPos = y => y.pos + (y.play ? (Date.now() - y.at) / 1000 : 0), ytMsg = (room, s) => ({ t: 'yt', host: room.host === s.token, boss: (room.seats.find(x => x.token && x.token === room.host) || {}).name, list: room.yt.list.map(v => ({ id: v.id, by: v.by, bad: v.bad, done: v.done, mine: v.who === s.token })), i: room.yt.i, seq: room.yt.seq, play: room.yt.play, pos: ytPos(room.yt) });
@@ -72,8 +74,23 @@ function ytDo(room, seat, m) {
 // geste (machette ou cigarette) : une fois par minute et par siège, montré au reste de la table
 function geste(room, k, g) { const s = room.seats[k], now = Date.now(); s.rest = s.rest || [0, 0]; if (s.rest[g] > now) return; s.rest[g] = now + 58000; room.seats.forEach((x, q) => q !== k && put(x.ws, { t: 'geste', k, g })); }
 const auto = (room, k, p, g) => { if (room.seats[k].bot && Math.random() < p) setTimeout(() => room.phase === 'play' && room.seats[k] && geste(room, k, g ?? +(Math.random() < .6)), 1200 / FAST); };
+// ---- Jeben gere3 en ligne : même fichier de règles que la page (gben.js) ----
+function gStart(room) {
+  room.seats = humans(room).filter(s => s.ws); while (room.seats.length < 4) { const c = freeChar({ seats: room.seats.map(s => ({ ...s, bot: false })) }, -1); room.seats.push({ bot: true, char: c, name: BOTS[c] }); }
+  const kits = [0, 1, 2, 3, 4, 5, 6]; for (let i = 6; i > 0; i--) { const j = crypto.randomInt(i + 1); [kits[i], kits[j]] = [kits[j], kits[i]]; } room.seats.forEach((s, i) => s.kit = kits[i]);
+  const deck = Array.from({ length: 40 }, (_, i) => i); for (let i = 39; i > 0; i--) { const j = crypto.randomInt(i + 1); [deck[i], deck[j]] = [deck[j], deck[i]]; }
+  const f = crypto.randomInt(4), g = room.g = Gben.fresh(deck, f); room.phase = 'play'; room.until = Date.now() + 4800 / FAST;
+  each(room, (s, k) => ({ t: 'gstart', n: 4, me: k, first: f, hand: g.hands[k], counts: g.hands.map(h => h.length), top: g.pile[0], deck: g.deck.length, seats: seatsOf(room) })); next(room);
+}
+function gPlay(room, k, id, fam) { const g = room.g; Gben.play(g, k, id, fam); room.until = Date.now() + 750 / FAST; each(room, () => ({ t: 'gplay', k, id, fam: g.fam })); if (g.over != null) each(room, () => ({ t: 'over', k: g.over })); next(room); }
+function gDraw(room, k) { const g = room.g, got = Gben.draw(g, k); room.until = Date.now() + 1000 / FAST; each(room, (s, q) => ({ t: 'gdraw', k, n: got.length, ...(q === k ? { ids: got } : {}) })); next(room); }
+function gNext(room) {
+  const g = room.g, s = room.seats[g.turn], attack = g.debt || g.skip, ms = s.bot ? (attack ? 1500 : 1100) + Math.random() * 1400 : s.ws ? (attack ? 4300 : TURN_MS) : 3000;
+  room.timer = setTimeout(() => { const k = g.turn; if (!s.bot && attack) return gDraw(room, k); const c = Gben.choose(g, k); c ? gPlay(room, k, c.id, c.fam) : gDraw(room, k); }, Math.max(0, room.until - Date.now()) + ms / FAST);
+}
 // programme la suite : ordinateur, joueur absent, ou joueur présent trop lent
 function next(room) {
+  if (room.g && room.g.kind === 'gben') { clearTimeout(room.timer); if (room.phase !== 'play') return; if (room.g.over != null) { room.phase = 'over'; room.next = room.seats[room.g.over].token; return; } return gNext(room); }
   clearTimeout(room.timer); const g = room.g; if (room.phase !== 'play') return;
   if (g.over != null) { room.phase = 'over'; room.next = room.seats[g.over].token; return; }
   const s = room.seats[g.turn], ms = s.bot ? 1500 + Math.random() * 1500 : s.ws ? TURN_MS : 9000;
@@ -116,11 +133,16 @@ wss.on('connection', ws => {
     const k = room.seats.indexOf(seat), g = room.g; if (k < 0) return;
     if (m.t === 'leave') { const r = room, s = seat; room = seat = null; return bye(r, s, true); }
     if (m.t === 'yt') return ytDo(room, seat, m);
-    if (m.t === 'lobby') return room.phase !== 'play' && put(ws, { t: 'lobby', code: room.code, n: room.n, skip: !!room.skip, me: k, host: room.host === seat.token, seats: seatsOf(room), playing: false });
+    if (m.t === 'lobby') return room.phase !== 'play' && put(ws, { t: 'lobby', code: room.code, n: gbOn(room) ? 4 : room.n, skip: !!room.skip, game: gbOn(room) ? 'gben' : 'kdoub', me: k, host: room.host === seat.token, seats: seatsOf(room), playing: false });
     if (m.t === 'size' && room.host === seat.token && room.phase !== 'play' && [4, 5, 6].includes(m.n)) { if (m.n >= humans(room).length) room.n = m.n; return lobby(room); }
-    if (m.t === 'mode' && room.host === seat.token && room.phase !== 'play') { room.skip = m.skip === true; return lobby(room); }
+    if (m.t === 'mode' && room.host === seat.token && room.phase !== 'play') { if (m.game === 'gben') room.game = 'gben'; else { room.game = 'kdoub'; room.skip = m.skip === true; } return lobby(room); }
     if (m.t === 'start' && room.host === seat.token && room.phase !== 'play') return start(room);
     if (m.t === 'geste') { if (room.phase === 'play' && (m.g === 0 || m.g === 1)) geste(room, k, m.g); return; }
+    if (m.t === 'gplay' || m.t === 'gdraw') {
+      const go = () => { if (!seat || room.phase !== 'play' || room.g !== g || !g || g.kind !== 'gben' || g.turn !== k || g.over != null) return put(ws, { t: 'nope' }); if (m.t === 'gdraw') return gDraw(room, k); if (!Number.isInteger(m.id) || !g.hands[k].includes(m.id) || !Gben.ok(g, m.id)) return put(ws, { t: 'nope' }); gPlay(room, k, m.id, Number.isInteger(m.fam) ? m.fam : -1); };
+      const wait = room.until - Date.now(); return wait > 0 ? setTimeout(go, wait) : go();
+    }
+    if (g && g.kind === 'gben') return;
     if (m.t !== 'cast' && m.t !== 'accuse') return;
     const go = () => {
       if (room !== (seat && room) || !seat || room.phase !== 'play' || room.g !== g || g.turn !== k || g.over != null) return put(ws, { t: 'nope' });

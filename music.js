@@ -4,7 +4,7 @@ const Music = (() => {
   // db = correction pour que tous les morceaux sonnent au même niveau
   const LIST = window.TRACKS || [['musique.mp3', 'La Faute Dyalé', 'Cheb Zebi', 0], ['mechatni.mp3', 'Mechatni', 'Bilel Tacchini', -7.6], ['choufou.mp3', 'Choufou l’amour madar fiya', 'Bilel Tacchini', -6.5], ['chawala.mp3', 'Chawala Hada', 'Cheb Bilal', -7.6], ['saragossa.mp3', 'Saragossa', 'Cheb Bilal', -3.5], ['drahem.mp3', 'Gaa Nabghou Drahem', 'Cheb Bilal', -7.6], ['kalem.mp3', 'Di Ayza Kalem', 'Cheb Bilal', -5.8]];
   let ana, bins, slow = 0, kick = 0, peak = .05; const bars = Array(9).fill(0);
-  let cur = 0, ready = false, trim, ask = 0, fails = 0, onChange = () => { }; const urls = new Map(), memes = new Map();
+  let cur = 0, ready = false, trim, ask = 0, fails = 0, onChange = () => { }; const urls = new Map(), memes = new Map(), GAP = 90000; let lastClip = -1e9; // GAP : au plus un son (meme, machette ou 5 cartes) toutes les 1 min 30
   try { const i = LIST.findIndex(m => m[0] === localStorage.getItem('tmens-morceau')); if (i > 0) cur = i; } catch (_) { }
   try { const v = parseFloat(localStorage.getItem('tmens-volume')); if (v >= 0 && v <= 1) vol = v; } catch (_) { }
   const CLIP = .5, level = () => vol * vol * .8 * wantDuck; // courbe douce : beaucoup de finesse dans le bas
@@ -51,10 +51,10 @@ const Music = (() => {
     // bruitages des gestes
     fx(k) { if (!on) return; const t = ac.currentTime; if (k === 'swing') { const s = ac.createBufferSource(), b = ac.createBiquadFilter(), g = ac.createGain(); s.buffer = noise; b.type = 'bandpass'; b.Q.value = 2.2; b.frequency.setValueAtTime(500, t); b.frequency.exponentialRampToValueAtTime(2600, t + .11); b.frequency.exponentialRampToValueAtTime(600, t + .24); g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.32, t + .1); g.gain.exponentialRampToValueAtTime(.0001, t + .26); s.connect(b).connect(g).connect(master); s.start(t, Math.random() * .5, .3); } else if (k === 'light') { hiss(t, .03, 4200, .4); hiss(t + .09, .035, 3600, .45); hiss(t + .12, .5, 900, .12); } else if (k === 'puff') hiss(t, .9, 1100, .16); else hiss(t, .06, 2200, .14); },
     // premier gros coup de la base : la musique baisse le temps du clip
-    three() { if (!on || !clip) return false; const s = ac.createBufferSource(), g = ac.createGain(); s.buffer = clip; g.gain.value = CLIP; s.connect(g).connect(master); s.start(); wantDuck = .35; ramp(); clearTimeout(duck); duck = setTimeout(() => { wantDuck = 1; ramp(); }, clip.duration * 1000); return true; },
+    three() { if (!on || !clip || performance.now() - lastClip < GAP) return false; lastClip = performance.now(); const s = ac.createBufferSource(), g = ac.createGain(); s.buffer = clip; g.gain.value = CLIP; s.connect(g).connect(master); s.start(); wantDuck = .35; ramp(); clearTimeout(duck); duck = setTimeout(() => { wantDuck = 1; ramp(); }, clip.duration * 1000); return true; },
     // petit son de meme, joué une fois : la musique baisse le temps qu'il passe
     meme(f) {
-      if (!on || !f) return; const plain = () => { const a = new Audio(f); a.volume = .18; a.play().catch(() => { }); }; // secours : simple lecteur audio du navigateur
+      if (!on || !f || performance.now() - lastClip < GAP) return; lastClip = performance.now(); const plain = () => { const a = new Audio(f); a.volume = .18; a.play().catch(() => { }); }; // secours : simple lecteur audio du navigateur
       if (!ac) return plain(); const wake = ac.state === 'running' ? Promise.resolve() : ac.resume();
       const b = memes.get(f) || grab(f).then(x => new Promise((ok, no) => ac.decodeAudioData(x, ok, no))); memes.set(f, b);
       Promise.all([b, wake]).then(([buf]) => { if (ac.state !== 'running') throw 0; const s = ac.createBufferSource(), g = ac.createGain(); s.buffer = buf; g.gain.value = .18; s.connect(g).connect(master); s.start(); wantDuck = .3; ramp(); clearTimeout(duck); duck = setTimeout(() => { wantDuck = 1; ramp(); }, buf.duration * 1000 + 200); }).catch(() => { memes.delete(f); plain(); });
