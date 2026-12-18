@@ -72,8 +72,8 @@ function ytDo(room, seat, m) {
 }
 
 // geste (machette ou cigarette) : une fois par minute et par siège, montré au reste de la table
-function geste(room, k, g) { const s = room.seats[k], now = Date.now(); s.rest = s.rest || [0, 0]; if (s.rest[g] > now) return; s.rest[g] = now + 58000; room.seats.forEach((x, q) => q !== k && put(x.ws, { t: 'geste', k, g })); }
-const auto = (room, k, p, g) => { if (room.seats[k].bot && Math.random() < p) setTimeout(() => room.phase === 'play' && room.seats[k] && geste(room, k, g ?? +(Math.random() < .6)), 1200 / FAST); };
+function geste(room, k, g) { const s = room.seats[k], now = Date.now(); s.rest = s.rest || [0, 0, 0]; if (s.rest[g] > now) return; s.rest[g] = now + 58000; room.seats.forEach((x, q) => q !== k && put(x.ws, { t: 'geste', k, g })); }
+const auto = (room, k, p, g) => { if (room.seats[k].bot && Math.random() < p) setTimeout(() => room.phase === 'play' && room.seats[k] && geste(room, k, g ?? (Math.random() < .15 ? 2 : +(Math.random() < .6))), 1200 / FAST); };
 // ---- Jeben gere3 en ligne : même fichier de règles que la page (gben.js) ----
 function gStart(room) {
   room.seats = humans(room).filter(s => s.ws); while (room.seats.length < 4) { const c = freeChar({ seats: room.seats.map(s => ({ ...s, bot: false })) }, -1); room.seats.push({ bot: true, char: c, name: BOTS[c] }); }
@@ -137,7 +137,7 @@ wss.on('connection', ws => {
     if (m.t === 'size' && room.host === seat.token && room.phase !== 'play' && [4, 5, 6].includes(m.n)) { if (m.n >= humans(room).length) room.n = m.n; return lobby(room); }
     if (m.t === 'mode' && room.host === seat.token && room.phase !== 'play') { if (m.game === 'gben') room.game = 'gben'; else { room.game = 'kdoub'; room.skip = m.skip === true; } return lobby(room); }
     if (m.t === 'start' && room.host === seat.token && room.phase !== 'play') return start(room);
-    if (m.t === 'geste') { if (room.phase === 'play' && (m.g === 0 || m.g === 1)) geste(room, k, m.g); return; }
+    if (m.t === 'geste') { if (room.phase === 'play' && [0, 1, 2].includes(m.g)) geste(room, k, m.g); return; }
     if (m.t === 'gplay' || m.t === 'gdraw') {
       const go = () => { if (!seat || room.phase !== 'play' || room.g !== g || !g || g.kind !== 'gben' || g.turn !== k || g.over != null) return put(ws, { t: 'nope' }); if (m.t === 'gdraw') return gDraw(room, k); if (!Number.isInteger(m.id) || !g.hands[k].includes(m.id) || !Gben.ok(g, m.id)) return put(ws, { t: 'nope' }); gPlay(room, k, m.id, Number.isInteger(m.fam) ? m.fam : -1); };
       const wait = room.until - Date.now(); return wait > 0 ? setTimeout(go, wait) : go();

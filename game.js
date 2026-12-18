@@ -103,8 +103,8 @@
   const REST = 60, ready = {}; let machAt = 0; // machAt : dernier son de machette, pour ne jamais en superposer deux // ready[siège:geste] = moment où il redevient possible
   function gesture(k, g, force) { if (!S.started || !G || !S.ready) return false; const key = k + ':' + g, now = Date.now(); if (!force && (ready[key] || 0) > now) return false; if (!still && !W3.act(k ? seats[k].body : null, g, { char: S.char || 0, kit: (S.net ? S.kit : seats[0].kit) || 0, snd: Music.fx })) return false; ready[key] = now + REST * 1000; if (g === 0 && now - machAt > 6000) { machAt = now; setTimeout(() => Music.meme('machette.mp3'), 300); } return true; } // la machette a son propre son
   function myGesture(g) { if (S.gallery || !gesture(0, g)) return; if (S.net) Net.send({ t: 'geste', g }); restUI(); }
-  const botGesture = (k, p, g) => { if (!S.net && k && Math.random() < p) gesture(k, g == null ? +(Math.random() < .6) : g); };
-  function restUI() { ['ges0', 'ges1'].forEach((id, g) => { const left = Math.max(0, ((ready['0:' + g] || 0) - Date.now()) / 1000), b = $(id); b.disabled = left > 0; b.style.setProperty('--r', left / REST); b.lastElementChild.textContent = left > 0 ? Math.ceil(left) : b.dataset.k; }); }
+  const botGesture = (k, p, g) => { if (!S.net && k && Math.random() < p) gesture(k, g == null ? (Math.random() < .15 ? 2 : +(Math.random() < .6)) : g); };
+  function restUI() { ['ges0', 'ges1', 'ges2'].forEach((id, g) => { const left = Math.max(0, ((ready['0:' + g] || 0) - Date.now()) / 1000), b = $(id); b.disabled = left > 0; b.style.setProperty('--r', left / REST); b.lastElementChild.textContent = left > 0 ? Math.ceil(left) : b.dataset.k; }); }
 
   // ---- déroulement ----
   const who = k => k ? seats[k].name : 'Vous', poss = (k, a, b) => k ? `${who(k)} ${a}` : `Vous ${b}`;
@@ -177,7 +177,10 @@
   const rankNow = () => G.rank != null ? G.rank : S.want != null ? S.want : S.sel.length ? Rules.val(S.sel[0]) : 0;
   // en ligne : compte à rebours visible seulement dans les dernières secondes
   let clockT; function tickTimer() { clearInterval(clockT); $('timer').hidden = true; if (!S.net || !G || G.turn || S.busy || G.over != null) return; const end = Date.now() + 60000; clockT = setInterval(() => { const s = Math.ceil((end - Date.now()) / 1000); $('timer').hidden = s > 15 || !mine(); $('timer').textContent = Math.max(0, s); if (s < 0) clearInterval(clockT); }, 250); }
+  // c'est à moi : un mot qui apparaît puis s'efface, et une lueur dorée en bas tant que le tour dure
+  function myTurn() { const on = !!(G && S.started && !S.busy && !S.gallery && G.over == null && G.turn === 0 && !G.out.includes(0)); if (on && !S.wasMy) { const t = $('tour'); t.classList.remove('go'); void t.offsetWidth; t.classList.add('go'); } S.wasMy = on; document.body.classList.toggle('myturn', on); }
   function ui() {
+    myTurn();
     document.querySelectorAll('#n button').forEach(b => { b.setAttribute('aria-pressed', +b.value === S.n); b.disabled = S.game === 'gben' && !S.net; }); $('sort').textContent = S.byRank ? 'Par famille' : 'Par valeur'; $('all').setAttribute('aria-pressed', S.gallery); $('all').textContent = S.gallery ? 'Retour' : '40 cartes'; $('tags').hidden = S.gallery || !S.started;
     if (!G) { $('gact').hidden = $('couleur').hidden = true; }
     const my = mine() && !S.gallery, n = S.sel.length, open = my && G.rank == null; $('glow').classList.toggle('on', !!my); $('st').classList.toggle('show', S.gallery || !!(G && S.started && G.over == null && G.out.includes(0)));
@@ -233,8 +236,8 @@
     const shift = d => { let r = rankNow(); do r = (r + d + 10) % 10; while (G.dead.includes(r)); S.want = r; ui(); }; $('less').onclick = () => shift(-1); $('more').onclick = () => shift(1);
     $('throw').onclick = () => { if (!mine() || !S.sel.length) return; const ids = S.sel.slice(), rank = rankNow(); if (!S.net) return cast(0, ids, rank); S.wait = true; ui(); Net.send({ t: 'cast', ids, rank }); }; $('tmens').onclick = () => { if (!mine() || !G.last) return; if (!S.net) return accuse(0); S.wait = true; ui(); Net.send({ t: 'accuse' }); };
     $('pioche').onclick = () => { if (gb() && mine()) gAct(); }; $('couleur').onclick = e => { const b = e.target.closest('button'); if (b && gb() && mine() && S.pend != null) gAct(S.pend, +b.value); };
-    $('ges0').onclick = () => myGesture(0); $('ges1').onclick = () => myGesture(1); setInterval(() => { restUI(); if (S.dl && gb()) ui(); }, 500); restUI();
-    addEventListener('keydown', e => { if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target.matches && e.target.matches('input:not([type=range]),textarea'))) { const q = e.key.toLowerCase(); if (q === 'm') myGesture(0); if (q === 'c') myGesture(1); } if (e.key === 'Escape' && cam.tg) return graveView(false); if (e.key === 'Escape' && S.gallery) { if (S.zoom != null) { S.zoom = null; layout(); status(); } else $('all').click(); } });
+    $('ges0').onclick = () => myGesture(0); $('ges1').onclick = () => myGesture(1); $('ges2').onclick = () => myGesture(2); setInterval(() => { restUI(); if (S.dl && gb()) ui(); }, 500); restUI();
+    addEventListener('keydown', e => { if (!e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey && !(e.target.matches && e.target.matches('input:not([type=range]),textarea'))) { const q = e.key.toLowerCase(); if (q === 'm') myGesture(0); if (q === 'c') myGesture(1); if (q === 'j') myGesture(2); } if (e.key === 'Escape' && cam.tg) return graveView(false); if (e.key === 'Escape' && S.gallery) { if (S.zoom != null) { S.zoom = null; layout(); status(); } else $('all').click(); } });
     addEventListener('resize', resize);
   }
   function tap(c) {
