@@ -16,10 +16,10 @@ const Gben = (() => {
   const after = (g, k) => { for (let i = 1; i <= g.n; i++) { const q = (k + i) % g.n; if (!g.out.includes(q)) return q; } return k; };
   const top = g => g.pile[g.pile.length - 1];
   // order : le paquet mélangé, dessus en dernier
-  function fresh(order, first) {
-    const deck = order.slice(), hands = Array.from({ length: N }, () => []);
-    for (let i = 0; i < HAND; i++) for (let k = 0; k < N; k++) hands[(first + 1 + k) % N].push(deck.pop());
-    let t = deck.pop(); while ([0, 1, 6].includes(val(t))) { deck.unshift(t); t = deck.pop(); } return { kind: 'gben', n: N, hands, deck, pile: [t], fam: fam(t), turn: first, debt: 0, skip: false, out: [], over: null, dead: [] };
+  function fresh(order, first, n = N) { /* 4 ou 5 joueurs */
+    const deck = order.slice(), hands = Array.from({ length: n }, () => []);
+    for (let i = 0; i < HAND; i++) for (let k = 0; k < n; k++) hands[(first + 1 + k) % n].push(deck.pop());
+    let t = deck.pop(); while ([0, 1, 6].includes(val(t))) { deck.unshift(t); t = deck.pop(); } return { kind: 'gben', n, hands, deck, pile: [t], fam: fam(t), turn: first, debt: 0, skip: false, out: [], over: null, dead: [] };
   }
   // jouable ? Pendant une dette de 2, seul un 2 répond ; après un as, seul un as répond
   const ok = (g, id) => g.debt ? val(id) === 1 : g.skip ? val(id) === 0 : fam(id) === g.fam || val(id) === val(top(g));

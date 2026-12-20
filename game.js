@@ -131,8 +131,8 @@
   // ---- Jeben gere3 (solo) ----
   const gWord = id => Gben.name(id);
   function gDeal(given) {
-    run++; if (!given && S.n !== 4) { S.n = 4; seats = W3.setPlayers(4); } Object.assign(S, { gallery: false, zoom: null, sel: [], want: null, reveal: null, say: {}, busy: true, started: true, pend: null, msg: 'Distribution…' }); hover = null; S.wait = S.hold = false; $('end').hidden = true; $('rules').hidden = true;
-    const deck = stack(), first = given ? given.first : Math.floor(Math.random() * 4); G = given ? given.G : Gben.fresh(deck.slice().reverse(), first); if (given) stack([...G.deck, ...G.hands.flat(), ...G.pile]); const count = S.shown = Array(4).fill(0); ui();
+    run++; if (!given && S.n > 5) { S.n = 5; seats = W3.setPlayers(5); } Object.assign(S, { gallery: false, zoom: null, sel: [], want: null, reveal: null, say: {}, busy: true, started: true, pend: null, msg: 'Distribution…' }); hover = null; S.wait = S.hold = false; $('end').hidden = true; $('rules').hidden = true;
+    const deck = stack(), first = given ? given.first : Math.floor(Math.random() * S.n); G = given ? given.G : Gben.fresh(deck.slice().reverse(), first, S.n); if (given) stack([...G.deck, ...G.hands.flat(), ...G.pile]); const count = S.shown = Array(S.n).fill(0); ui();
     // le paquet est posé au centre : on le déplace sur la pioche, puis 5 cartes chacun et une sur la base
     const plan = []; G.hands.forEach((h, k) => h.forEach((id, j) => plan.push({ id, k, j }))); plan.sort((a, b) => a.j - b.j || (a.k - first + 3) % 4 - (b.k - first + 3) % 4);
     G.deck.forEach((id, i) => go(cards[id], { ...deckSlot(i), delay: 0, d: .5 })); plan.forEach(({ id, k, j }, i) => { mask(cards[id], k ? k * 2 + j : -1, true); go(cards[id], { ...(k ? seatSlot(k, j, 5) : handSlot(j, 5)), delay: still ? 0 : .6 + i * .09, d: .4, arc: k ? .7 : 0, snd: () => { count[k]++; labels(); Music.flick(); } }); });
@@ -157,15 +157,18 @@
     if (ev.mixed) S.msg += '. La base est remélangée dans la pioche'; Music.flick(); if (v === 0 || v === 1) Music.hit(); botGesture(k, .05);
     if (G.out.length > was) left(was); sortHand(); layout(); ui(); if (G.over != null) return after(900, finish); after(k ? 700 : 600, gTurn);
   }
-  function gDraw(k, real) {
-    S.tok++; S.dl = 0; S.wait = false; S.hold = true; const mixed = G.mixed, got = Gben.draw(G, k); if (real) got.forEach((id, i) => { if (real[i] != null) { swap(id, real[i]); got[i] = real[i]; } }); S.say = { [k]: { t: got.length ? `Pioche ${got.length}` : 'Passe' } }; S.talk = k; S.msg = `${poss(k, got.length > 1 ? `pioche ${got.length} cartes` : got.length ? 'pioche' : 'passe', got.length > 1 ? `piochez ${got.length} cartes` : got.length ? 'piochez' : 'passez')}`;
+  function gDraw(k, real, hand) {
+    S.tok++; S.dl = 0; S.wait = false; S.hold = true; const mixed = G.mixed, got = Gben.draw(G, k); if (real) { const want = real.filter(r => !G.hands[0].includes(r)), bad = got.filter(x => !real.includes(x)); want.forEach((r, i) => bad[i] != null && swap(bad[i], r)); got.splice(0, got.length, ...real); if (hand) fixHand(hand); } /* les vraies cartes piochées remplacent celles tirées au hasard, sans en perdre une */ S.say = { [k]: { t: got.length ? `Pioche ${got.length}` : 'Passe' } }; S.talk = k; S.msg = `${poss(k, got.length > 1 ? `pioche ${got.length} cartes` : got.length ? 'pioche' : 'passe', got.length > 1 ? `piochez ${got.length} cartes` : got.length ? 'piochez' : 'passez')}`;
     if (!k && got.length) S.msg += ' : ' + got.map(gWord).join(', '); if (G.mixed !== mixed) S.msg += '. La base est remélangée dans la pioche'; Music.flick(); sortHand(); layout({ arc: .3, d: .45 }); ui(); after(k ? 800 : 1000, gTurn);
   }
   // en solo on joue tout de suite ; en ligne on demande au serveur, qui renvoie le coup à toute la table
-  function gAct(id, fam) { if (!S.net) return id == null ? gDraw(0) : gPlay(0, id, fam); S.wait = true; S.dl = 0; ui(); Net.send(id == null ? { t: 'gdraw' } : { t: 'gplay', id, fam }); }
+  function gAct(id, fam) { if (!S.net) return id == null ? gDraw(0) : gPlay(0, id, fam); S.wait = true; S.dl = 0; ui(); Net.send(id == null ? { t: 'gdraw' } : { t: 'gplay', id, fam }); const tok = S.wtok = (S.wtok || 0) + 1; setTimeout(() => { if (S.wait && S.wtok === tok && gb()) { S.wait = false; Net.send({ t: 'sync' }); ui(); } }, 6000); } // pas de réponse : on redemande l'état de la partie au serveur
   function gNetGame(m, fresh) { // mains des autres et pioche : des cartes quelconques, échangées quand la vraie carte apparaît
     const counts = Array(4).fill(0); m.counts.forEach((c, k) => counts[rel(k)] = c); const pile = fresh ? [m.top] : m.pile, rest = shuffle(cards.map(c => c.id).filter(id => !m.hand.includes(id) && !pile.includes(id)));
-    const hands = counts.map((c, k) => k ? rest.splice(0, c) : m.hand.slice()); const g = { kind: 'gben', n: 4, hands, deck: rest, pile: pile.slice(), fam: fresh ? Gben.fam(m.top) : m.fam, turn: rel(fresh ? m.first : m.turn), debt: m.debt || 0, skip: !!m.skip, out: (m.out || []).map(rel), over: null, dead: [] }; return g; }
+    const hands = counts.map((c, k) => k ? rest.splice(0, c) : m.hand.slice()); const g = { kind: 'gben', n: S.n, hands, deck: rest, pile: pile.slice(), fam: fresh ? Gben.fam(m.top) : m.fam, turn: rel(fresh ? m.first : m.turn), debt: m.debt || 0, skip: !!m.skip, out: (m.out || []).map(rel), over: null, dead: [] }; return g; }
+  // la serveuse : un clic sur elle, et elle vous apporte une bière (une toutes les 20 secondes)
+  let beerAt = 0;
+  function askBeer() { const now = Date.now(); if (now - beerAt < 20000) { S.msg = 'Elle arrive, patience'; return ui(); } if (!W3.orderBeer(0)) return; beerAt = now; S.msg = 'Une bière, elle arrive'; ui(); if (S.net) Net.send({ t: 'biere' }); }
   function left(from) { G.out.slice(from).forEach(k => { S.say[k] = { t: 'Sorti !', vrai: 1 }; S.msg = `${poss(k, 'est sorti', 'êtes sorti')}`; }); labels(); }
   function finish() {
     run++; S.busy = true; S.first = G.over; S.msg = ''; S.say = {}; ui(); layout(); $('win').textContent = G.over ? `${who(G.over)} a perdu` : 'Vous avez perdu';
@@ -181,11 +184,16 @@
   function myTurn() { const on = !!(G && S.started && !S.busy && !S.gallery && G.over == null && G.turn === 0 && !G.out.includes(0)); if (on && !S.wasMy) { const t = $('tour'); t.classList.remove('go'); void t.offsetWidth; t.classList.add('go'); } S.wasMy = on; document.body.classList.toggle('myturn', on); }
   function ui() {
     myTurn();
-    document.querySelectorAll('#n button').forEach(b => { b.setAttribute('aria-pressed', +b.value === S.n); b.disabled = S.game === 'gben' && !S.net; }); $('sort').textContent = S.byRank ? 'Par famille' : 'Par valeur'; $('all').setAttribute('aria-pressed', S.gallery); $('all').textContent = S.gallery ? 'Retour' : '40 cartes'; $('tags').hidden = S.gallery || !S.started;
+    document.querySelectorAll('#n button').forEach(b => { b.setAttribute('aria-pressed', +b.value === S.n); b.disabled = S.game === 'gben' && !S.net && +b.value > 5; }); $('sort').textContent = S.byRank ? 'Par famille' : 'Par valeur'; $('all').setAttribute('aria-pressed', S.gallery); $('all').textContent = S.gallery ? 'Retour' : '40 cartes'; $('tags').hidden = S.gallery || !S.started;
     if (!G) { $('gact').hidden = $('couleur').hidden = true; }
     const my = mine() && !S.gallery, n = S.sel.length, open = my && G.rank == null; $('glow').classList.toggle('on', !!my); $('st').classList.toggle('show', S.gallery || !!(G && S.started && G.over == null && G.out.includes(0)));
     const g = gb(); $('gact').hidden = !g || !my || S.pend != null || (!G.debt && !G.skip && Gben.legal(G, 0).length > 0); /* piocher seulement quand rien ne passe */ $('couleur').hidden = !g || !my || S.pend == null; if (g) { { const s = S.dl ? Math.max(0, Math.ceil((S.dl - Date.now()) / 1000)) : 0; $('pioche').textContent = (G.skip ? 'Passer' : G.debt ? `Piocher ${G.debt}` : 'Piocher') + (s ? ` (${s})` : ''); } $('act').hidden = true; $('st').classList.toggle('show', !S.gallery && G.over == null); status(); labels(); dock(); return; }
-    $('act').hidden = !my || !(n || G.last); $('tmens').hidden = !my || !G.last; $('jet').hidden = !n; $('less').hidden = $('more').hidden = !open; if (n && G) $('throw').textContent = `Jeter ${claim(n, rankNow())}`; status(); labels(); dock();
+    $('act').hidden = !my || !(n || G.last); $('tmens').hidden = !my || !G.last; $('jet').hidden = !n; $('less').hidden = $('more').hidden = true; dire(my && open && n > 0); if (n && G) $('throw').textContent = `Jeter ${claim(n, rankNow())}`; status(); labels(); dock();
+  }
+  function dire(on) { /* à l'ouverture, on annonce la valeur qu'on veut, même sans l'avoir : mentir est permis */
+    const el = $('dire'); el.hidden = !on; if (!on) return; const r = rankNow();
+    if (!el.firstChild) { el.innerHTML = '<b>Je dis :</b>' + NUM.map((v, i) => `<button value="${i}">${v}</button>`).join(''); el.onclick = e => { const b = e.target.closest('button'); if (!b || b.disabled) return; S.want = +b.value; ui(); }; }
+    el.querySelectorAll('button').forEach(b => { b.disabled = G.dead.includes(+b.value); b.setAttribute('aria-pressed', +b.value === r); });
   }
   function status() { const t = !S.ready || !S.started && !S.gallery ? '' : S.gallery ? (S.zoom != null ? Cards.name(cards[S.zoom].s, cards[S.zoom].r) : hover ? Cards.name(hover.s, hover.r) : 'Touchez une carte pour l’agrandir') : (G && G.out.includes(0) ? 'Vous êtes sorti. ' : '') + S.msg; if ($('st').textContent !== t) $('st').textContent = t; }
   function dock() { const gb = $('gestes'); gb.hidden = !S.started || !G || S.gallery || !$('end').hidden; gb.style.bottom = G ? Math.round(handDims(Math.max(1, G.hands[0].length), innerWidth >= 760).top + 14) + 'px' : '0';  $('dock').style.bottom = S.gallery || !G ? '8px' : (d => Math.round(d.top + 10 + (S.sel.length ? CH * d.s * .2 / (2 * d.h * d.D) * innerHeight : 0)) + 'px')(handDims(Math.max(1, G.hands[0].length))); }
@@ -218,7 +226,7 @@
     const el = $('c');
     el.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, yaw: cam.ty, p: cam.tp, moved: false }; try { el.setPointerCapture(e.pointerId); } catch (_) { } });
     el.addEventListener('pointermove', e => { if (down) { const dx = e.clientX - down.x, dy = e.clientY - down.y; if (Math.hypot(dx, dy) > 9) down.moved = true; if (down.moved && cam.tg) graveView(false); if (down.moved && !S.gallery) { cam.ty = Math.max(-1.1, Math.min(1.1, down.yaw - dx * .005)); cam.tp = Math.max(-.28, Math.min(.75, down.p + dy * .004)); } } else if (e.pointerType === 'mouse' && S.ready && !S.reveal) { const c = pick(e); zoomHand(overHand(e, c)); setHover(c); } });
-    el.addEventListener('pointerup', e => { const d = down; down = null; if (!d || d.moved || S.shown || !S.ready) return; const c = pick(e); if (!c && window.Net && !S.gallery && W3.tv.hit(ray)) return Net.tapTv(); tap(c); if (e.pointerType !== 'mouse') hover = null; });
+    el.addEventListener('pointerup', e => { const d = down; down = null; if (!d || d.moved || S.shown || !S.ready) return; const c = pick(e); if (!c && window.Net && !S.gallery && W3.tv.hit(ray)) return Net.tapTv(); if (!c && !S.gallery && W3.beerHit(ray)) { Music.flick(); if (S.net) Net.send({ t: 'boire' }); return; } if (!c && !S.gallery && W3.ladyHit(ray)) return askBeer(); tap(c); if (e.pointerType !== 'mouse') hover = null; });
     el.addEventListener('pointercancel', () => down = null); el.addEventListener('pointerleave', e => { if (down) return; setHover(null); if (!(e.relatedTarget && $('dock').contains(e.relatedTarget))) zoomHand(false); }); document.documentElement.addEventListener('pointerleave', () => zoomHand(false));
     el.addEventListener('wheel', e => { e.preventDefault(); cam.z = Math.max(.72, Math.min(1.2, cam.z + e.deltaY * .0006)); }, { passive: false });
     $('n').addEventListener('click', e => { const b = e.target.closest('button'); if (!b || !S.ready || S.gallery || S.net) return; S.n = +b.value; S.first = 0; seats = W3.setPlayers(S.n); if (S.started) deal(); else ui(); });
@@ -260,7 +268,9 @@
   function netEvent(m) {
     if (m.t === 'seats') { if (S.net && S.started && m.n === S.n) { seatNet(m); labels(); } return; }
     if (m.t === 'geste') { if (S.net && S.started && rel(m.k)) gesture(rel(m.k), m.g, true); return; }
-    if (m.t === 'nope') { S.wait = false; return ui(); }
+    if (m.t === 'boire') { if (S.net && rel(m.k)) W3.drink(rel(m.k)); return; }
+    if (m.t === 'biere') { if (S.net && rel(m.k)) W3.orderBeer(rel(m.k)); return; }
+    if (m.t === 'nope') { S.wait = false; if (gb()) Net.send({ t: 'sync' }); return ui(); }
     if (m.t === 'gstart') { queue.length = 0; S.net = true; seatNet(m); return gDeal({ G: gNetGame(m, true), first: rel(m.first) }); }
     if (m.t === 'gstate') { queue.length = 0; run++; S.net = true; seatNet(m); G = gNetGame(m, false); Object.assign(S, { gallery: false, zoom: null, sel: [], want: null, reveal: null, say: {}, busy: false, started: true, shown: null, wait: false, hold: false, pend: null }); $('end').hidden = true; stack([...G.deck, ...G.hands.flat(), ...G.pile]); sortHand(); cards.forEach(c => c.key = null); layout({ d: .01 }); return gTurn(); }
     if (m.t === 'start') { queue.length = 0; S.net = true; S.skip = m.skip; seatNet(m); S.first = rel(m.first); const counts = Array(m.n).fill(0); m.counts.forEach((c, k) => counts[rel(k)] = c); const hands = unknown(counts, m.hand), it = hands.map(h => h.slice()), order = []; for (let k = 1; order.length < 40; k = (k + 1) % m.n) if (it[k].length) order.push(it[k].shift()); return deal({ hands, order, bury: m.bury.map(([k, r]) => [rel(k), r]) }); }
@@ -271,7 +281,7 @@
     queue.push(m);
   }
   function pump() { if (!queue.length || !S.ready || S.busy || S.hold || !G) return; const m = queue.shift(), k = rel(m.k);
-    if (gb() && m.t === 'gplay') { if (k) own(k, [m.id]); return gPlay(k, m.id, m.fam); } if (gb() && m.t === 'gdraw') return gDraw(k, k ? null : m.ids); if (gb() && m.t === 'over') { G.over = k; return finish(); }
+    if (gb() && m.t === 'gplay') { if (k) own(k, [m.id]); return gPlay(k, m.id, m.fam); } if (gb() && m.t === 'gdraw') return gDraw(k, k ? null : m.ids, k ? null : m.hand); if (gb() && m.t === 'over') { G.over = k; return finish(); }
     if (m.t === 'cast') cast(k, k ? G.hands[k].slice(-m.n) : m.ids, m.rank, m.meme); else if (m.t === 'accuse') { m.ids.forEach((id, i) => swap(G.last.ids[i], id)); S.after = m.hand; S.bury = m.bury; S.meme = m.meme; accuse(k); } else if (m.t === 'over') { Rules.confirm(G); G.over = k; finish(); } }
   function quitNet() { run++; queue.length = 0; G = null; Object.assign(S, { char: 0, net: false, started: false, busy: true, wait: false, hold: false, sel: [], say: {}, msg: '', shown: null, reveal: null, gallery: false }); $('end').hidden = true; $('n').hidden = false; $('deal').textContent = 'Nouvelle partie'; S.n = 4; seats = W3.setPlayers(4); tickTimer(); stack(); ui(); }
 

@@ -34,8 +34,8 @@ function openTables() {
     .map(r => ({ code: r.code, names: humans(r).filter(s => s.ws).map(s => s.name), playing: r.phase === 'play' }));
 }
 
-const gbOn = room => room.game === 'gben' && humans(room).length <= 4;
-function lobby(room) { each(room, (s, k) => ({ t: 'lobby', code: room.code, n: gbOn(room) ? 4 : room.n, skip: !!room.skip, game: gbOn(room) ? 'gben' : 'kdoub', me: k, host: room.host === s.token, seats: seatsOf(room), playing: room.phase === 'play' })); }
+const gbOn = room => room.game === 'gben' && humans(room).length <= 5, gN = room => Math.max(room.n >= 5 ? 5 : 4, humans(room).filter(s => s.ws).length); /* Jeben : 4 ou 5 places */
+function lobby(room) { each(room, (s, k) => ({ t: 'lobby', code: room.code, n: gbOn(room) ? gN(room) : room.n, skip: !!room.skip, game: gbOn(room) ? 'gben' : 'kdoub', me: k, host: room.host === s.token, seats: seatsOf(room), playing: room.phase === 'play' })); }
 function seatsChanged(room) { if (room.phase === 'play') each(room, (s, k) => ({ t: 'seats', n: room.g.n, me: k, seats: seatsOf(room) })); else lobby(room); }
 function newHost(room) { const h = humans(room), was = room.host, own = h.find(s => s.token === room.owner && s.ws); if (own) room.host = own.token; else if (!h.some(s => s.token === room.host && s.ws)) { const s = h.find(s => s.ws); if (s) room.host = s.token; } if (was !== room.host && room.yt) each(room, s => ytMsg(room, s)); } // le créateur garde la main dès qu'il est là
 
@@ -76,14 +76,14 @@ function geste(room, k, g) { const s = room.seats[k], now = Date.now(); s.rest =
 const auto = (room, k, p, g) => { if (room.seats[k].bot && Math.random() < p) setTimeout(() => room.phase === 'play' && room.seats[k] && geste(room, k, g ?? (Math.random() < .15 ? 2 : +(Math.random() < .6))), 1200 / FAST); };
 // ---- Jeben gere3 en ligne : même fichier de règles que la page (gben.js) ----
 function gStart(room) {
-  room.seats = humans(room).filter(s => s.ws); while (room.seats.length < 4) { const c = freeChar({ seats: room.seats.map(s => ({ ...s, bot: false })) }, -1); room.seats.push({ bot: true, char: c, name: BOTS[c] }); }
+  const n = Math.min(5, gN(room)); room.seats = humans(room).filter(s => s.ws); while (room.seats.length < n) { const c = freeChar({ seats: room.seats.map(s => ({ ...s, bot: false })) }, -1); room.seats.push({ bot: true, char: c, name: BOTS[c] }); }
   const kits = [0, 1, 2, 3, 4, 5, 6]; for (let i = 6; i > 0; i--) { const j = crypto.randomInt(i + 1); [kits[i], kits[j]] = [kits[j], kits[i]]; } room.seats.forEach((s, i) => s.kit = kits[i]);
   const deck = Array.from({ length: 40 }, (_, i) => i); for (let i = 39; i > 0; i--) { const j = crypto.randomInt(i + 1); [deck[i], deck[j]] = [deck[j], deck[i]]; }
-  const f = crypto.randomInt(4), g = room.g = Gben.fresh(deck, f); room.phase = 'play'; room.until = Date.now() + 4800 / FAST;
-  each(room, (s, k) => ({ t: 'gstart', n: 4, me: k, first: f, hand: g.hands[k], counts: g.hands.map(h => h.length), top: g.pile[0], deck: g.deck.length, seats: seatsOf(room) })); next(room);
+  const f = crypto.randomInt(n), g = room.g = Gben.fresh(deck, f, n); room.phase = 'play'; room.until = Date.now() + 4800 / FAST;
+  each(room, (s, k) => ({ t: 'gstart', n, me: k, first: f, hand: g.hands[k], counts: g.hands.map(h => h.length), top: g.pile[0], deck: g.deck.length, seats: seatsOf(room) })); next(room);
 }
 function gPlay(room, k, id, fam) { const g = room.g; Gben.play(g, k, id, fam); room.until = Date.now() + 750 / FAST; each(room, () => ({ t: 'gplay', k, id, fam: g.fam })); if (g.over != null) each(room, () => ({ t: 'over', k: g.over })); next(room); }
-function gDraw(room, k) { const g = room.g, got = Gben.draw(g, k); room.until = Date.now() + 1000 / FAST; each(room, (s, q) => ({ t: 'gdraw', k, n: got.length, ...(q === k ? { ids: got } : {}) })); next(room); }
+function gDraw(room, k) { const g = room.g, got = Gben.draw(g, k); room.until = Date.now() + 1000 / FAST; each(room, (s, q) => ({ t: 'gdraw', k, n: got.length, ...(q === k ? { ids: got, hand: g.hands[k] } : {}) })); next(room); }
 function gNext(room) {
   const g = room.g, s = room.seats[g.turn], attack = g.debt || g.skip, ms = s.bot ? (attack ? 1500 : 1100) + Math.random() * 1400 : s.ws ? (attack ? 4300 : TURN_MS) : 3000;
   room.timer = setTimeout(() => { const k = g.turn; if (!s.bot && attack) return gDraw(room, k); const c = Gben.choose(g, k); c ? gPlay(room, k, c.id, c.fam) : gDraw(room, k); }, Math.max(0, room.until - Date.now()) + ms / FAST);
@@ -133,10 +133,13 @@ wss.on('connection', ws => {
     const k = room.seats.indexOf(seat), g = room.g; if (k < 0) return;
     if (m.t === 'leave') { const r = room, s = seat; room = seat = null; return bye(r, s, true); }
     if (m.t === 'yt') return ytDo(room, seat, m);
-    if (m.t === 'lobby') return room.phase !== 'play' && put(ws, { t: 'lobby', code: room.code, n: gbOn(room) ? 4 : room.n, skip: !!room.skip, game: gbOn(room) ? 'gben' : 'kdoub', me: k, host: room.host === seat.token, seats: seatsOf(room), playing: false });
+    if (m.t === 'lobby') return room.phase !== 'play' && put(ws, { t: 'lobby', code: room.code, n: gbOn(room) ? gN(room) : room.n, skip: !!room.skip, game: gbOn(room) ? 'gben' : 'kdoub', me: k, host: room.host === seat.token, seats: seatsOf(room), playing: false });
     if (m.t === 'size' && room.host === seat.token && room.phase !== 'play' && [4, 5, 6].includes(m.n)) { if (m.n >= humans(room).length) room.n = m.n; return lobby(room); }
     if (m.t === 'mode' && room.host === seat.token && room.phase !== 'play') { if (m.game === 'gben') room.game = 'gben'; else { room.game = 'kdoub'; room.skip = m.skip === true; } return lobby(room); }
     if (m.t === 'start' && room.host === seat.token && room.phase !== 'play') return start(room);
+    if (m.t === 'sync') { if (room.phase === 'play' && room.g) state(room, k); return; }
+    if (m.t === 'boire') { const now = Date.now(); if (room.phase === 'play' && (seat.sip || 0) < now) { seat.sip = now + 2500; room.seats.forEach((x, q) => q !== k && put(x.ws, { t: 'boire', k })); } return; }
+    if (m.t === 'biere') { const now = Date.now(); if (room.phase === 'play' && (seat.beer || 0) < now) { seat.beer = now + 19000; room.seats.forEach((x, q) => q !== k && put(x.ws, { t: 'biere', k })); } return; }
     if (m.t === 'geste') { if (room.phase === 'play' && [0, 1, 2].includes(m.g)) geste(room, k, m.g); return; }
     if (m.t === 'gplay' || m.t === 'gdraw') {
       const go = () => { if (!seat || room.phase !== 'play' || room.g !== g || !g || g.kind !== 'gben' || g.turn !== k || g.over != null) return put(ws, { t: 'nope' }); if (m.t === 'gdraw') return gDraw(room, k); if (!Number.isInteger(m.id) || !g.hands[k].includes(m.id) || !Gben.ok(g, m.id)) return put(ws, { t: 'nope' }); gPlay(room, k, m.id, Number.isInteger(m.fam) ? m.fam : -1); };
